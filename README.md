@@ -22,12 +22,24 @@ First release: the generation 3 Pokémon games (FireRed, LeafGreen, Ruby, Sapphi
 ## Build
 
 ```sh
-cd agent && cargo build                                    # device agent
+cd agent && cargo test && cargo build --release            # device agent
 cd server && go test ./... && go build -o bin/ ./cmd/...   # server
 ./bin/detonator-server -insecure-cookies                   # http://localhost:8080, local development
+
+# the real agent against the server and a pretend RetroArch
+cd server && DETONATOR_AGENT_BIN=$PWD/../agent/target/release/detonator-agent go test ./... -run EndToEnd
 ```
 
-The server already has accounts, sign-in and device pairing: see [`docs/api.md`](docs/api.md).
+On the handheld (RetroArch with Network Commands enabled):
+
+```sh
+detonator-agent pair --server https://your.server   # shows a code to type on the site
+detonator-agent run                                 # sends the running game's memory
+```
+
+So far: accounts, sign-in, device pairing ([`docs/api.md`](docs/api.md)) and the live connection that carries
+the game's memory from the handheld to the server ([`docs/protocol.md`](docs/protocol.md)). Decoding that memory
+into a team, a bag and a page comes next.
 
 ## License
 

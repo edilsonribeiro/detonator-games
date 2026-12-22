@@ -26,10 +26,15 @@ The handheld shows a code and the person types it on the site.
 | `POST /v0/devices/claim` | signed in | `code` | `200` `name` of the handheld now linked to the account |
 | `POST /v0/devices/pairings/poll` | agent | `poll_token` | `202` pending · `201` `device_id`, `name`, `token` (once) · `404` expired or finished |
 | `GET /v0/device` | agent, `Authorization: Bearer <token>` | | `200` `device_id`, `name` |
-| `GET /v0/devices` | signed in | | `200` `devices`: `id`, `name`, `created_at`, `last_seen` |
+| `GET /v0/devices` | signed in | | `200` `devices`: `id`, `name`, `created_at`, `last_seen`, `online`, `game` |
+| `GET /v0/devices/{id}/live` | signed in | | `200` `online`, `since`, `agent`, `source`, `game`, `profile`, `regions` (name, address, length, `received_at`); `404` if it is not yours |
+| `GET /v0/agent` | agent, `Authorization: Bearer <token>` | | WebSocket: the live connection, see [protocol.md](protocol.md) |
 | `DELETE /v0/devices/{id}` | signed in | | `204`; `404` if it is not yours |
 
 An account holds at most 10 devices.
+
+`/live` is a diagnostic view: it tells which regions of memory arrived and when, never their bytes.
+`profile` is the supported game the server recognized, or `null`.
 
 ## Other
 

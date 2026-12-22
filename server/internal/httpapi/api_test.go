@@ -20,7 +20,19 @@ type env struct {
 	t     *testing.T
 	url   string
 	store *store.SQLite
+	api   *Server
 	now   time.Time
+	clock func() time.Time // nil: the fixed e.now
+}
+
+// realClock makes the server use the wall clock, for tests that run real programs against it.
+func (e *env) realClock() { e.clock = time.Now }
+
+func jsonUnmarshal(t *testing.T, raw []byte, v any) {
+	t.Helper()
+	if err := json.Unmarshal(raw, v); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func newEnv(t *testing.T) *env {
@@ -30,8 +42,14 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	e := &env{t: t, store: st, now: time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)}
-	srv := httptest.NewServer(New(st, Options{InsecureCookies: true, Now: func() time.Time { return e.now }}).Handler())
-	t.Cleanup(func() { srv.Close(); st.Close() })
+	e.api = New(st, Options{InsecureCookies: true, Now: func() time.Time {
+		if e.clock != nil {
+			return e.clock()
+		}
+		return e.now
+	}})
+	srv := httptest.NewServer(e.api.Handler())
+	t.Cleanup(func() { e.api.Close(); srv.Close(); st.Close() })
 	e.url = srv.URL
 	return e
 }

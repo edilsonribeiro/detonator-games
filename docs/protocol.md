@@ -15,22 +15,47 @@ The handheld shows a code and the person types it on the site ([ADR 0015](adr/00
 
 ## Live connection
 
-`GET /v0/agent` upgraded to WebSocket over TLS, with `Authorization: Bearer <device token>`.
+`GET /v0/agent` upgraded to WebSocket (over TLS), with `Authorization: Bearer <device token>`.
+`401` means the device was revoked: the agent stops and asks to be paired again.
 
-1. Agent → server, text frame `hello`:
-   `{"type":"hello","protocol":0,"agent":"0.1.0","source":"retroarch","game":{"system":"…","name":"…","crc32":"…"}}`
+1. Agent → server, text frame `hello`, first and again whenever the running game changes:
+   `{"type":"hello","protocol":0,"agent":"0.1.0","source":"retroarch","game":{"system":"gba","name":"…","crc32":"…"}}`
    (`game` comes from the memory source, see [ADR 0013](adr/0013-memory-sources.md); `null` when nothing is running.)
-2. Server → agent, text frame `watch`: the regions to read, or an empty list for an unsupported game.
-   `{"type":"watch","regions":[{"id":1,"address":"0x02024284","length":600,"every_ms":1000}]}`
-3. Agent → server, binary frame per reading: `region id (u16) · sequence (u32) · compressed bytes`.
-   A region is sent only when it changed since the last send; all regions are sent after (re)connecting.
-4. The agent sends a new `hello` whenever the running game changes.
+2. Server → agent, text frame `watch`: the regions to read. An empty list means "unsupported game" or "nothing to read".
+   `{"type":"watch","regions":[{"address":33702532,"length":600,"every_ms":1000}]}`
+   A new `watch` replaces the previous one and can arrive at any time.
+3. Agent → server, one binary frame per reading that changed:
+   `kind (u8 = 1) · address (u32, little endian) · encoding (u8, 0 = raw) · bytes`.
+   A region is sent the first time it is read and then only when its bytes changed.
 
-The agent only reads addresses listed in the last `watch`, through its memory source. It never writes memory
-and never runs anything it receives.
+A region is identified by its address and length on both sides. When a new `watch` keeps a region, neither side
+forgets it: the agent does not send it again and the server keeps the bytes it has. A region that leaves the
+`watch` is forgotten by both. A new `hello` or a new connection forgets everything.
+
+### Regions behind pointers
+
+The server follows pointers, not the agent. It asks for the pointer as a region; when the pointer arrives or
+changes, it sends a new `watch` with the region the pointer leads to. The agent stays a plain reader, and each
+game's rules stay on the server ([ADR 0004](adr/0004-decoders-on-server.md)). The server only follows a pointer
+into the console's work RAM.
+
+### What the agent guarantees
+
+- It only reads, through its memory source, the addresses in the last `watch`. It never writes memory and never
+  runs anything it receives. Messages it does not know are ignored.
+- It refuses a `watch` with more than 64 regions, a region over 64 KiB, more than 256 KiB in total, or a region
+  read more often than every 250 ms. Reading memory must never slow the game down.
+- It refuses to send its token over plain `http://`, except to the same machine.
+
+### Keeping the connection
+
+- The server pings every 30 seconds and drops an agent that does not answer in 10.
+- The agent reconnects when the server is silent for 90 seconds or the connection breaks, waiting 1, 2, 4… up to
+  60 seconds between attempts.
+- A device has one connection: a new one replaces the old one. Revoking a device closes its connection at once.
 
 ## Open points
 
-- Compression codec.
-- Regions behind pointers (the Pokémon save blocks move): the agent may need to follow a pointer read from memory.
-- Backoff and reconnection timings.
+- Compression: only `encoding` 0 (raw) exists. Only changed regions are sent, so traffic is already small;
+  a codec will be added if measurements on a real connection ask for it.
+- Sending only the changed bytes of a large region instead of the whole region.

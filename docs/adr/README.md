@@ -20,3 +20,4 @@ context, decision, consequences. A decision is never edited after it is accepted
 | [0013](0013-memory-sources.md) | Memory sources behind one interface; RetroArch first | Accepted |
 | [0014](0014-sqlite.md) | SQLite for accounts and devices | Accepted |
 | [0015](0015-device-shows-pairing-code.md) | The handheld shows the pairing code; the person types it on the site | Accepted |
+| [0016](0016-live-connection-libraries.md) | Libraries for the live connection | Accepted |

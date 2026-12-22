@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/edilsonribeiro/detonator-games/server/internal/auth"
+	"github.com/edilsonribeiro/detonator-games/server/internal/live"
 	"github.com/edilsonribeiro/detonator-games/server/internal/store"
 )
 
@@ -42,6 +43,7 @@ type Options struct {
 
 type Server struct {
 	store store.Store
+	hub   *live.Hub
 	opt   Options
 
 	loginByIP, loginByUser, signupByIP, pairByIP, claimByUser *auth.Limiter
@@ -52,7 +54,7 @@ func New(st store.Store, opt Options) *Server {
 		opt.Now = time.Now
 	}
 	return &Server{
-		store: st, opt: opt,
+		store: st, hub: live.NewHub(), opt: opt,
 		loginByIP:   auth.NewLimiter(30, 15*time.Minute),
 		loginByUser: auth.NewLimiter(10, 15*time.Minute),
 		signupByIP:  auth.NewLimiter(10, time.Hour),
@@ -60,6 +62,9 @@ func New(st store.Store, opt Options) *Server {
 		claimByUser: auth.NewLimiter(10, 15*time.Minute),
 	}
 }
+
+// Close disconnects every handheld. Call it when the server shuts down.
+func (s *Server) Close() { s.hub.Close() }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -76,6 +81,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v0/devices/pairings", s.startPairing)
 	mux.HandleFunc("POST /v0/devices/pairings/poll", s.pollPairing)
 	mux.HandleFunc("GET /v0/device", s.device)
+	mux.HandleFunc("GET /v0/devices/{id}/live", s.withUser(s.liveStatus))
+	mux.HandleFunc("GET /v0/agent", s.agent)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
@@ -344,6 +351,8 @@ type deviceJSON struct {
 	Name      string  `json:"name"`
 	CreatedAt string  `json:"created_at"`
 	LastSeen  *string `json:"last_seen"`
+	Online    bool    `json:"online"`
+	Game      *string `json:"game"` // what is running now, when online
 }
 
 func toJSON(d store.Device) deviceJSON {
@@ -363,7 +372,15 @@ func (s *Server) devices(w http.ResponseWriter, r *http.Request, u store.User) {
 	}
 	out := make([]deviceJSON, 0, len(list))
 	for _, d := range list {
-		out = append(out, toJSON(d))
+		j := toJSON(d)
+		if sess := s.hub.Get(d.ID); sess != nil {
+			snap := sess.Snapshot()
+			j.Online = true
+			if snap.Game != nil {
+				j.Game = &snap.Game.Name
+			}
+		}
+		out = append(out, j)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"devices": out})
 }
@@ -375,6 +392,7 @@ func (s *Server) revokeDevice(w http.ResponseWriter, r *http.Request, u store.Us
 	}
 	switch {
 	case err == nil:
+		s.hub.Kick(id) // a revoked handheld stops sending at once
 		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, store.ErrNotFound) || errors.Is(err, strconv.ErrSyntax) || errors.Is(err, strconv.ErrRange):
 		writeError(w, http.StatusNotFound, "not_found") // someone else's device looks the same as a missing one
@@ -466,10 +484,15 @@ func (s *Server) pollPairing(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func bearer(r *http.Request) (string, bool) {
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	return token, ok && token != ""
+}
+
 // deviceFromRequest authenticates an agent by its bearer token.
 func (s *Server) deviceFromRequest(r *http.Request) (store.Device, error) {
-	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if !ok || token == "" {
+	token, ok := bearer(r)
+	if !ok {
 		return store.Device{}, store.ErrNotFound
 	}
 	return s.store.TouchDevice(r.Context(), auth.HashToken(token), s.opt.Now())

@@ -53,6 +53,7 @@ func main() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
+		api.Close() // live connections are not part of Shutdown
 		srv.Shutdown(shutdown)
 	}()
 	log.Printf("listening on %s", *addr)
