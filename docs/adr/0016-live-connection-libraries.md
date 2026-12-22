@@ -13,7 +13,7 @@ Go's standard library has WebSocket, and Rust's has no HTTP client, TLS or JSON.
 - No async runtime in the agent: one thread, one loop, a read timeout as the clock.
 
 ## Consequences
-- The agent is a single binary of about 3 MB using about 4 MB of memory, with no dependency on the handheld's
+- The agent is a single binary of about 5 MB (x86-64 build) using about 4 MB of memory, with no dependency on the handheld's
   system libraries or certificate store (firmwares differ and are often out of date).
 - `rustls` uses `ring`, which has C and assembly: cross-compiling to the handheld needs an ARM C compiler.
   Not set up yet; to do with the first real device.
