@@ -90,8 +90,10 @@ func (b *browser) signup(user string) string {
 // pairDevice goes through the whole pairing and returns the device token.
 func (b *browser) pairDevice(name string) (id float64, token string) {
 	b.e.t.Helper()
-	code := b.must(201, "POST", "/v0/pairing-codes", obj{})["code"].(string)
-	out := b.e.browser().must(201, "POST", "/v0/devices/pair", obj{"code": code, "name": name})
+	agent := b.e.browser()
+	start := agent.must(201, "POST", "/v0/devices/pairings", obj{"name": name})
+	b.must(200, "POST", "/v0/devices/claim", obj{"code": start["code"]})
+	out := agent.must(201, "POST", "/v0/devices/pairings/poll", obj{"poll_token": start["poll_token"]})
 	return out["device_id"].(float64), out["token"].(string)
 }
 
@@ -209,17 +211,42 @@ func TestPairing(t *testing.T) {
 	b := e.browser()
 	b.signup("ash")
 	agent := e.browser()
-	e.browser().must(401, "POST", "/v0/pairing-codes", obj{})
+	poll := func(a obj) (int, obj) {
+		return agent.do("POST", "/v0/devices/pairings/poll", obj{"poll_token": a["poll_token"]})
+	}
 
-	code := b.must(201, "POST", "/v0/pairing-codes", obj{})["code"].(string)
-	agent.must(400, "POST", "/v0/devices/pair", obj{"code": "ZZZZZZZZ", "name": "rg35xx"})
-	typed := strings.ToLower(code[:4] + "-" + code[4:])
-	out := agent.must(201, "POST", "/v0/devices/pair", obj{"code": typed, "name": "rg35xx"})
+	start := agent.must(201, "POST", "/v0/devices/pairings", obj{"name": "rg35xx"})
+	code := start["code"].(string)
+	if len(code) != 9 || code[4] != '-' {
+		t.Fatalf("code %q", code)
+	}
+	if got, out := poll(start); got != 202 || out["status"] != "pending" {
+		t.Fatalf("poll before claim: %d %v", got, out)
+	}
+	e.browser().must(401, "POST", "/v0/devices/claim", obj{"code": code}) // not signed in
+	b.must(400, "POST", "/v0/devices/claim", obj{"code": "ZZZZ-ZZZZ"})
+	// the poll token is the device's secret: it must not work as the code
+	b.must(400, "POST", "/v0/devices/claim", obj{"code": start["poll_token"]})
+
+	typed := strings.ToLower(strings.ReplaceAll(code, "-", " "))
+	if name := b.must(200, "POST", "/v0/devices/claim", obj{"code": typed})["name"]; name != "rg35xx" {
+		t.Fatalf("claimed %v", name)
+	}
+	b.must(400, "POST", "/v0/devices/claim", obj{"code": code}) // a code is claimed once
+
+	got, out := poll(start)
+	if got != 201 {
+		t.Fatalf("poll after claim: %d %v", got, out)
+	}
 	token := out["token"].(string)
-	agent.must(400, "POST", "/v0/devices/pair", obj{"code": code, "name": "again"}) // single use
+	if got, _ := poll(start); got != 404 {
+		t.Fatalf("second poll handed out another token: %d", got)
+	}
+	agent.must(404, "POST", "/v0/devices/pairings/poll", obj{"poll_token": "nope"})
 
 	agent.must(200, "GET", "/v0/device", nil, "Authorization", "Bearer "+token)
 	agent.must(401, "GET", "/v0/device", nil, "Authorization", "Bearer "+token+"x")
+	agent.must(401, "GET", "/v0/device", nil, "Authorization", "Bearer "+start["poll_token"].(string))
 	agent.must(401, "GET", "/v0/device", nil)
 
 	devices := b.must(200, "GET", "/v0/devices", nil)["devices"].([]any)
@@ -230,12 +257,38 @@ func TestPairing(t *testing.T) {
 		t.Error("device list leaks the token")
 	}
 
-	// a new code replaces the pending one, and codes expire
-	first := b.must(201, "POST", "/v0/pairing-codes", obj{})["code"]
-	second := b.must(201, "POST", "/v0/pairing-codes", obj{})["code"]
-	agent.must(400, "POST", "/v0/devices/pair", obj{"code": first})
+	// codes expire, claimed or not
+	late := agent.must(201, "POST", "/v0/devices/pairings", obj{})
 	e.now = e.now.Add(pairingTTL + time.Second)
-	agent.must(400, "POST", "/v0/devices/pair", obj{"code": second})
+	b.must(400, "POST", "/v0/devices/claim", obj{"code": late["code"]})
+	if got, _ := poll(late); got != 404 {
+		t.Fatalf("expired pairing still polls: %d", got)
+	}
+}
+
+func TestClaimGuessingIsLimited(t *testing.T) {
+	e := newEnv(t)
+	thief, ash := e.browser(), e.browser()
+	thief.signup("thief")
+	ash.signup("ash")
+	start := e.browser().must(201, "POST", "/v0/devices/pairings", obj{"name": "ash-handheld"})
+	for i := 0; i < 10; i++ {
+		thief.must(400, "POST", "/v0/devices/claim", obj{"code": "AAAA-AAAA"})
+	}
+	thief.must(429, "POST", "/v0/devices/claim", obj{"code": start["code"]}) // even the right code is refused now
+	ash.must(200, "POST", "/v0/devices/claim", obj{"code": start["code"]})
+	if d := thief.must(200, "GET", "/v0/devices", nil)["devices"].([]any); len(d) != 0 {
+		t.Fatalf("thief got %v", d)
+	}
+}
+
+func TestPairingStartIsLimited(t *testing.T) {
+	e := newEnv(t)
+	agent := e.browser()
+	for i := 0; i < 20; i++ {
+		agent.must(201, "POST", "/v0/devices/pairings", obj{})
+	}
+	agent.must(429, "POST", "/v0/devices/pairings", obj{})
 }
 
 func toString(v any) string { raw, _ := json.Marshal(v); return string(raw) }
@@ -265,16 +318,30 @@ func TestDeviceLimit(t *testing.T) {
 	e := newEnv(t)
 	b := e.browser()
 	b.signup("ash")
-	st := e.store
-	u, _ := st.UserByUsername(context.Background(), "ash")
+	ctx, st := context.Background(), e.store
+	u, _ := st.UserByUsername(ctx, "ash")
+	pair := func(i int) error {
+		code, poll := "c"+toString(i), "p"+toString(i)
+		if err := st.StartPairing(ctx, code, poll, "d", e.now.Add(time.Minute)); err != nil {
+			return err
+		}
+		if _, err := st.ClaimPairing(ctx, code, u.ID, e.now); err != nil {
+			return err
+		}
+		_, err := st.FinishPairing(ctx, poll, "t"+toString(i), e.now)
+		return err
+	}
 	for i := 0; i < store.MaxDevicesPerUser; i++ {
-		st.CreatePairingCode(context.Background(), "h", u.ID, e.now.Add(time.Minute))
-		if _, err := st.PairDevice(context.Background(), "h", "d", toString(i), e.now); err != nil {
+		if err := pair(i); err != nil {
 			t.Fatal(err)
 		}
 	}
-	code := b.must(201, "POST", "/v0/pairing-codes", obj{})["code"]
-	e.browser().must(409, "POST", "/v0/devices/pair", obj{"code": code})
+	start := e.browser().must(201, "POST", "/v0/devices/pairings", obj{})
+	b.must(409, "POST", "/v0/devices/claim", obj{"code": start["code"]})
+	// after removing one device the same code works
+	devices := b.must(200, "GET", "/v0/devices", nil)["devices"].([]any)
+	b.must(204, "DELETE", "/v0/devices/"+toString(devices[0].(obj)["id"]), nil)
+	b.must(200, "POST", "/v0/devices/claim", obj{"code": start["code"]})
 }
 
 func TestCookieIsHardened(t *testing.T) {

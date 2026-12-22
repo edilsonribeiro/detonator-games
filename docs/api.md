@@ -18,15 +18,18 @@ The session is an HTTP-only, `Secure`, `SameSite=Strict` cookie valid for 30 day
 
 ## Devices
 
+The handheld shows a code and the person types it on the site.
+
 | Request | Who | Body | Answer |
 |---|---|---|---|
-| `POST /v0/pairing-codes` | signed in | `{}` | `201` `code` (8 characters, 10 minutes, single use), `expires_at` |
-| `POST /v0/devices/pair` | agent | `code`, `name` | `201` `device_id`, `name`, `token` (shown once) |
+| `POST /v0/devices/pairings` | agent | `name` | `201` `code` (`ABCD-EFGH`, 10 minutes), `poll_token` (secret), `expires_at`, `interval_seconds` |
+| `POST /v0/devices/claim` | signed in | `code` | `200` `name` of the handheld now linked to the account |
+| `POST /v0/devices/pairings/poll` | agent | `poll_token` | `202` pending · `201` `device_id`, `name`, `token` (once) · `404` expired or finished |
 | `GET /v0/device` | agent, `Authorization: Bearer <token>` | | `200` `device_id`, `name` |
 | `GET /v0/devices` | signed in | | `200` `devices`: `id`, `name`, `created_at`, `last_seen` |
 | `DELETE /v0/devices/{id}` | signed in | | `204`; `404` if it is not yours |
 
-An account holds at most 10 devices. Asking for a new pairing code cancels the pending one.
+An account holds at most 10 devices.
 
 ## Other
 
@@ -39,12 +42,13 @@ An account holds at most 10 devices. Asking for a new pairing code cancels the p
 | Failed logins or recoveries, per username | 10 in 15 minutes |
 | Failed logins or recoveries, per address | 30 in 15 minutes |
 | Sign-ups, per address | 10 per hour |
-| Wrong pairing codes, per address | 10 in 15 minutes |
+| Pairings started, per address | 20 per hour |
+| Wrong pairing codes typed, per account | 10 in 15 minutes |
 
 Over the limit the answer is `429 too_many_attempts`. Limits live in memory and reset when the server restarts.
 
 ## Error codes
 
 `bad_request`, `json_required`, `invalid_username`, `invalid_password`, `username_taken`, `invalid_login`,
-`invalid_recovery`, `not_signed_in`, `too_many_attempts`, `invalid_code`, `invalid_name`, `too_many_devices`,
+`invalid_recovery`, `not_signed_in`, `too_many_attempts`, `invalid_code`, `invalid_pairing`, `invalid_name`, `too_many_devices`,
 `invalid_device_token`, `not_found`, `internal`.

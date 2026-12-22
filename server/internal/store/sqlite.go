@@ -27,10 +27,12 @@ CREATE TABLE sessions (
 	user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
 	expires_at INTEGER NOT NULL
 );
-CREATE TABLE pairing_codes (
+CREATE TABLE pairings (
 	code_hash  TEXT PRIMARY KEY,
-	user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-	expires_at INTEGER NOT NULL
+	poll_hash  TEXT NOT NULL UNIQUE,
+	name       TEXT NOT NULL,
+	expires_at INTEGER NOT NULL,
+	user_id    INTEGER REFERENCES users(id) ON DELETE CASCADE -- NULL until a person claims it
 );
 CREATE TABLE devices (
 	id         INTEGER PRIMARY KEY,
@@ -141,40 +143,55 @@ func (s *SQLite) DeleteSession(ctx context.Context, tokenHash string) error {
 	return err
 }
 
-func (s *SQLite) CreatePairingCode(ctx context.Context, codeHash string, userID int64, expires time.Time) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, "DELETE FROM pairing_codes WHERE user_id = ?", userID); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, "INSERT INTO pairing_codes (code_hash, user_id, expires_at) VALUES (?, ?, ?)", codeHash, userID, expires.Unix()); err != nil {
-		return err
-	}
-	return tx.Commit()
+func (s *SQLite) StartPairing(ctx context.Context, codeHash, pollHash, name string, expires time.Time) error {
+	_, err := s.db.ExecContext(ctx, "INSERT INTO pairings (code_hash, poll_hash, name, expires_at) VALUES (?, ?, ?, ?)", codeHash, pollHash, name, expires.Unix())
+	return err
 }
 
-func (s *SQLite) PairDevice(ctx context.Context, codeHash, name, tokenHash string, now time.Time) (Device, error) {
+func (s *SQLite) ClaimPairing(ctx context.Context, codeHash string, userID int64, now time.Time) (string, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	var name string
+	err = tx.QueryRowContext(ctx, "UPDATE pairings SET user_id = ? WHERE code_hash = ? AND expires_at > ? AND user_id IS NULL RETURNING name",
+		userID, codeHash, now.Unix()).Scan(&name)
+	if err != nil {
+		return "", notFound(err)
+	}
+	// devices already registered plus pairings claimed and about to become devices (this one included)
+	var total int
+	err = tx.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM devices WHERE user_id = ?1 AND revoked_at IS NULL)
+		+ (SELECT COUNT(*) FROM pairings WHERE user_id = ?1 AND expires_at > ?2)`, userID, now.Unix()).Scan(&total)
+	if err != nil {
+		return "", err
+	}
+	if total > MaxDevicesPerUser {
+		return "", ErrTooManyDevices // the rollback leaves the pairing unclaimed
+	}
+	return name, tx.Commit()
+}
+
+func (s *SQLite) FinishPairing(ctx context.Context, pollHash, tokenHash string, now time.Time) (Device, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Device{}, err
 	}
 	defer tx.Rollback()
-	var userID int64
-	err = tx.QueryRowContext(ctx, "DELETE FROM pairing_codes WHERE code_hash = ? AND expires_at > ? RETURNING user_id", codeHash, now.Unix()).Scan(&userID)
+	var userID sql.NullInt64
+	var name string
+	err = tx.QueryRowContext(ctx, "SELECT user_id, name FROM pairings WHERE poll_hash = ? AND expires_at > ?", pollHash, now.Unix()).Scan(&userID, &name)
 	if err != nil {
 		return Device{}, notFound(err)
 	}
-	var active int
-	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM devices WHERE user_id = ? AND revoked_at IS NULL", userID).Scan(&active); err != nil {
+	if !userID.Valid {
+		return Device{}, ErrPairingPending
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM pairings WHERE poll_hash = ?", pollHash); err != nil {
 		return Device{}, err
 	}
-	if active >= MaxDevicesPerUser {
-		return Device{}, ErrTooManyDevices // the rollback keeps the code usable after a device is removed
-	}
-	res, err := tx.ExecContext(ctx, "INSERT INTO devices (user_id, name, token_hash, created_at) VALUES (?, ?, ?, ?)", userID, name, tokenHash, now.Unix())
+	res, err := tx.ExecContext(ctx, "INSERT INTO devices (user_id, name, token_hash, created_at) VALUES (?, ?, ?, ?)", userID.Int64, name, tokenHash, now.Unix())
 	if err != nil {
 		return Device{}, err
 	}
@@ -182,7 +199,7 @@ func (s *SQLite) PairDevice(ctx context.Context, codeHash, name, tokenHash strin
 	if err := tx.Commit(); err != nil {
 		return Device{}, err
 	}
-	return Device{ID: id, UserID: userID, Name: name, CreatedAt: now}, nil
+	return Device{ID: id, UserID: userID.Int64, Name: name, CreatedAt: now}, nil
 }
 
 func (s *SQLite) Devices(ctx context.Context, userID int64) ([]Device, error) {
@@ -234,7 +251,7 @@ func (s *SQLite) TouchDevice(ctx context.Context, tokenHash string, now time.Tim
 }
 
 func (s *SQLite) Purge(ctx context.Context, now time.Time) error {
-	for _, table := range []string{"sessions", "pairing_codes"} {
+	for _, table := range []string{"sessions", "pairings"} {
 		if _, err := s.db.ExecContext(ctx, "DELETE FROM "+table+" WHERE expires_at <= ?", now.Unix()); err != nil {
 			return err
 		}

@@ -1,6 +1,6 @@
 # 12. Username and password login, no e-mail
 
-Date: 2026-12-22 · Status: Accepted · Supersedes [0007](0007-passwordless-login.md) and [0011](0011-email-resend.md)
+Date: 2026-12-22 · Status: Accepted (pairing amended by [0015](0015-device-shows-pairing-code.md)) · Supersedes [0007](0007-passwordless-login.md) and [0011](0011-email-resend.md)
 
 ## Context
 E-mail codes (0007) need a sending domain and a provider (0011). For the first users the maintainer prefers the

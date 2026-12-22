@@ -12,6 +12,7 @@ var (
 	ErrNotFound       = errors.New("not found")
 	ErrUsernameTaken  = errors.New("username taken")
 	ErrTooManyDevices = errors.New("too many devices")
+	ErrPairingPending = errors.New("pairing not claimed yet")
 )
 
 // MaxDevicesPerUser bounds what one account can register.
@@ -44,17 +45,19 @@ type Store interface {
 	SessionUser(ctx context.Context, tokenHash string, now time.Time) (User, error)
 	DeleteSession(ctx context.Context, tokenHash string) error
 
-	// CreatePairingCode replaces any code the user still had pending.
-	CreatePairingCode(ctx context.Context, codeHash string, userID int64, expires time.Time) error
-	// PairDevice consumes a valid pairing code and registers the device, atomically.
-	PairDevice(ctx context.Context, codeHash, name, tokenHash string, now time.Time) (Device, error)
+	// StartPairing records a pairing the device began: the code a person will type and the secret the device polls with.
+	StartPairing(ctx context.Context, codeHash, pollHash, name string, expires time.Time) error
+	// ClaimPairing links a pending pairing to the signed-in user and returns the device's name.
+	ClaimPairing(ctx context.Context, codeHash string, userID int64, now time.Time) (string, error)
+	// FinishPairing registers the device once its pairing was claimed (ErrPairingPending until then). Single use.
+	FinishPairing(ctx context.Context, pollHash, tokenHash string, now time.Time) (Device, error)
 	Devices(ctx context.Context, userID int64) ([]Device, error)
 	// RevokeDevice only revokes a device that belongs to userID.
 	RevokeDevice(ctx context.Context, userID, deviceID int64, now time.Time) error
 	// TouchDevice finds the active device for a token and records that it was seen.
 	TouchDevice(ctx context.Context, tokenHash string, now time.Time) (Device, error)
 
-	// Purge deletes expired sessions and pairing codes.
+	// Purge deletes expired sessions and pairings.
 	Purge(ctx context.Context, now time.Time) error
 	Close() error
 }

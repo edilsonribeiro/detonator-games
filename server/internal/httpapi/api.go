@@ -24,6 +24,7 @@ const (
 	sessionCookie = "detonator_session"
 	sessionTTL    = 30 * 24 * time.Hour
 	pairingTTL    = 10 * time.Minute
+	pollInterval  = 3 * time.Second
 )
 
 var usernameRE = regexp.MustCompile(`^[a-z0-9_-]{3,32}$`)
@@ -43,7 +44,7 @@ type Server struct {
 	store store.Store
 	opt   Options
 
-	loginByIP, loginByUser, signupByIP, pairByIP *auth.Limiter
+	loginByIP, loginByUser, signupByIP, pairByIP, claimByUser *auth.Limiter
 }
 
 func New(st store.Store, opt Options) *Server {
@@ -55,7 +56,8 @@ func New(st store.Store, opt Options) *Server {
 		loginByIP:   auth.NewLimiter(30, 15*time.Minute),
 		loginByUser: auth.NewLimiter(10, 15*time.Minute),
 		signupByIP:  auth.NewLimiter(10, time.Hour),
-		pairByIP:    auth.NewLimiter(10, 15*time.Minute),
+		pairByIP:    auth.NewLimiter(20, time.Hour),
+		claimByUser: auth.NewLimiter(10, 15*time.Minute),
 	}
 }
 
@@ -68,10 +70,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v0/recover", s.recover)
 	mux.HandleFunc("POST /v0/logout", s.logout)
 	mux.HandleFunc("GET /v0/me", s.withUser(s.me))
-	mux.HandleFunc("POST /v0/pairing-codes", s.withUser(s.newPairingCode))
 	mux.HandleFunc("GET /v0/devices", s.withUser(s.devices))
 	mux.HandleFunc("DELETE /v0/devices/{id}", s.withUser(s.revokeDevice))
-	mux.HandleFunc("POST /v0/devices/pair", s.pair)
+	mux.HandleFunc("POST /v0/devices/claim", s.withUser(s.claim))
+	mux.HandleFunc("POST /v0/devices/pairings", s.startPairing)
+	mux.HandleFunc("POST /v0/devices/pairings/poll", s.pollPairing)
 	mux.HandleFunc("GET /v0/device", s.device)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
@@ -336,19 +339,6 @@ func (s *Server) me(w http.ResponseWriter, _ *http.Request, u store.User) {
 
 // ---- devices
 
-func (s *Server) newPairingCode(w http.ResponseWriter, r *http.Request, u store.User) {
-	var in struct{}
-	if !decode(w, r, &in) {
-		return
-	}
-	code, expires := auth.NewPairingCode(), s.opt.Now().Add(pairingTTL)
-	if err := s.store.CreatePairingCode(r.Context(), auth.HashToken(code), u.ID, expires); err != nil {
-		s.internal(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, map[string]any{"code": code, "expires_at": expires.UTC().Format(time.RFC3339)})
-}
-
 type deviceJSON struct {
 	ID        int64   `json:"id"`
 	Name      string  `json:"name"`
@@ -393,15 +383,16 @@ func (s *Server) revokeDevice(w http.ResponseWriter, r *http.Request, u store.Us
 	}
 }
 
-// pair is called by the agent on the handheld: it trades a pairing code for a device token.
-func (s *Server) pair(w http.ResponseWriter, r *http.Request) {
+// Pairing: the handheld shows a code and the person types it on the site, where typing is easy (ADR 0015).
+
+// startPairing is called by the agent. It answers with the code to show and a secret to poll with.
+func (s *Server) startPairing(w http.ResponseWriter, r *http.Request) {
 	now, ip := s.opt.Now(), "ip:"+s.clientIP(r)
 	if !s.pairByIP.Allow(ip, now) {
 		writeError(w, http.StatusTooManyRequests, "too_many_attempts")
 		return
 	}
 	var in struct {
-		Code string `json:"code"`
 		Name string `json:"name"`
 	}
 	if !decode(w, r, &in) {
@@ -415,14 +406,58 @@ func (s *Server) pair(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_name")
 		return
 	}
-	token := auth.NewToken()
-	d, err := s.store.PairDevice(r.Context(), auth.HashToken(auth.NormalizeCode(in.Code)), name, auth.HashToken(token), now)
+	s.pairByIP.Count(ip, now) // every pairing started counts: they take space until they expire
+	code, poll, expires := auth.NewPairingCode(), auth.NewToken(), now.Add(pairingTTL)
+	if err := s.store.StartPairing(r.Context(), auth.HashToken(code), auth.HashToken(poll), name, expires); err != nil {
+		s.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"code": code[:4] + "-" + code[4:], "poll_token": poll,
+		"expires_at": expires.UTC().Format(time.RFC3339), "interval_seconds": int(pollInterval.Seconds())})
+}
+
+// claim is called by the signed-in person with the code the handheld is showing.
+func (s *Server) claim(w http.ResponseWriter, r *http.Request, u store.User) {
+	now, key := s.opt.Now(), "user:"+u.Username
+	if !s.claimByUser.Allow(key, now) {
+		writeError(w, http.StatusTooManyRequests, "too_many_attempts")
+		return
+	}
+	var in struct {
+		Code string `json:"code"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	name, err := s.store.ClaimPairing(r.Context(), auth.HashToken(auth.NormalizeCode(in.Code)), u.ID, now)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		s.pairByIP.Count(ip, now)
+		s.claimByUser.Count(key, now) // guessing codes could capture someone else's handheld
 		writeError(w, http.StatusBadRequest, "invalid_code")
 	case errors.Is(err, store.ErrTooManyDevices):
 		writeError(w, http.StatusConflict, "too_many_devices")
+	case err != nil:
+		s.internal(w, err)
+	default:
+		writeJSON(w, http.StatusOK, map[string]string{"name": name})
+	}
+}
+
+// pollPairing is called by the agent until the person claims the code; then it hands out the device token, once.
+func (s *Server) pollPairing(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		PollToken string `json:"poll_token"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	token := auth.NewToken()
+	d, err := s.store.FinishPairing(r.Context(), auth.HashToken(in.PollToken), auth.HashToken(token), s.opt.Now())
+	switch {
+	case errors.Is(err, store.ErrPairingPending):
+		writeJSON(w, http.StatusAccepted, map[string]string{"status": "pending"})
+	case errors.Is(err, store.ErrNotFound):
+		writeError(w, http.StatusNotFound, "invalid_pairing") // unknown, expired or already finished
 	case err != nil:
 		s.internal(w, err)
 	default:

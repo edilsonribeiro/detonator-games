@@ -4,10 +4,14 @@ Status: draft. Nothing here is stable until version 1.
 
 ## Pairing
 
-1. The signed-in person asks the site for a pairing code (8 characters, valid for 10 minutes, single use).
-2. On the handheld: `detonator-agent pair <CODE> --server https://…`.
-3. The agent calls `POST /v0/devices/pair {"code": "…", "name": "…"}` and receives a device token, stored in
-   the agent's config file (readable by root only). The token can be revoked from the site.
+The handheld shows a code and the person types it on the site ([ADR 0015](adr/0015-device-shows-pairing-code.md)).
+
+1. On the handheld: `detonator-agent pair --server https://…`. The agent calls `POST /v0/devices/pairings {"name": "…"}`
+   and receives `code` (like `ABCD-EFGH`, valid for 10 minutes), a secret `poll_token` and `interval_seconds`.
+2. The agent shows the code. The signed-in person types it on the site (`POST /v0/devices/claim`).
+3. Meanwhile the agent calls `POST /v0/devices/pairings/poll {"poll_token": "…"}` every `interval_seconds`:
+   `202` while pending, `201` with the device token once claimed (a single time), `404` if it expired.
+4. The agent stores the device token in its config file (readable by root only). It can be revoked from the site.
 
 ## Live connection
 
