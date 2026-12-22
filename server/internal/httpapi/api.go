@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/edilsonribeiro/detonator-games/server/internal/auth"
+	"github.com/edilsonribeiro/detonator-games/server/internal/games"
 	"github.com/edilsonribeiro/detonator-games/server/internal/live"
 	"github.com/edilsonribeiro/detonator-games/server/internal/store"
 )
@@ -38,7 +39,9 @@ type Options struct {
 	ClientIPHeader string
 	// SourceURL is where this server's source code is published (AGPL section 13).
 	SourceURL string
-	Now       func() time.Time
+	// Data is the data pack with the games' own names, or nil (answers then carry ids only).
+	Data *games.Data
+	Now  func() time.Time
 }
 
 type Server struct {
@@ -79,6 +82,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v0/devices/pairings/poll", s.pollPairing)
 	mux.HandleFunc("GET /v0/device", s.device)
 	mux.HandleFunc("GET /v0/devices/{id}/live", s.withUser(s.liveStatus))
+	mux.HandleFunc("GET /v0/devices/{id}/state", s.withUser(s.gameState))
 	mux.HandleFunc("POST /v0/agent/sync", s.sync)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()

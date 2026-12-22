@@ -297,3 +297,43 @@ func TestLastSeenFollowsTheSyncs(t *testing.T) {
 		t.Error("last_seen not updated after a minute")
 	}
 }
+
+func TestGameState(t *testing.T) {
+	e := newEnv(t)
+	ash, misty := e.browser(), e.browser()
+	ash.signup("ash")
+	misty.signup("misty")
+	id, token := ash.pairDevice("rg35xx")
+	misty.pairDevice("misty-handheld")
+	path := "/v0/devices/" + toString(id) + "/state"
+
+	if st := ash.must(200, "GET", path, nil); st["online"] != false || st["state"] != nil {
+		t.Fatalf("state before syncing: %v", st)
+	}
+	a := &fakeAgent{e: e, token: token, game: fireRed}
+	a.sync()
+	a.sync(pointersTo(0x02025000, 0x02024000, 0x02029000))
+	if st := ash.must(200, "GET", path, nil); st["online"] != true || st["profile"] != "pokemon-firered" || st["state"] != nil {
+		t.Fatalf("state before the save blocks arrive: %v", st)
+	}
+
+	saveBlock2 := make([]byte, 0xF24)
+	copy(saveBlock2, []byte{0xBB, 0xCD, 0xC2, 0xFF}) // "ASH" in the game's character set
+	a.sync(
+		reading{0x02025000, make([]byte, 0x3D68)}, reading{0x02024000, saveBlock2},
+		reading{0x02024284, make([]byte, 600)}, reading{0x02024029, []byte{0}},
+	)
+	st := ash.must(200, "GET", path, nil)
+	state, _ := st["state"].(obj)
+	if state == nil || state["player"].(obj)["name"] != "ASH" || len(state["badges"].([]any)) != 8 || len(state["party"].([]any)) != 0 || state["pc"] != nil {
+		t.Fatalf("state: %v", st)
+	}
+
+	misty.must(404, "GET", path, nil) // someone else's game
+	e.browser().must(401, "GET", path, nil)
+
+	e.now = e.now.Add(11 * time.Second) // the handheld went away: nothing stale is shown
+	if st := ash.must(200, "GET", path, nil); st["online"] != false || st["state"] != nil {
+		t.Fatalf("state after going offline: %v", st)
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/edilsonribeiro/detonator-games/server/internal/games"
 	"github.com/edilsonribeiro/detonator-games/server/internal/httpapi"
 	"github.com/edilsonribeiro/detonator-games/server/internal/store"
 )
@@ -22,7 +23,16 @@ func main() {
 	insecure := flag.Bool("insecure-cookies", false, "allow session cookies over plain HTTP (local development only)")
 	ipHeader := flag.String("client-ip-header", "", "header set by a trusted reverse proxy with the client address, e.g. CF-Connecting-IP")
 	source := flag.String("source-url", "", "where this server's source code is published (AGPL)")
+	dataPath := flag.String("data", "", "data pack with the games' names (optional; see docs/data-pack.md)")
 	flag.Parse()
+
+	var data *games.Data
+	if *dataPath != "" {
+		var err error
+		if data, err = games.LoadData(*dataPath); err != nil {
+			log.Fatalf("data pack: %v", err)
+		}
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -46,7 +56,7 @@ func main() {
 		}
 	}()
 
-	api := httpapi.New(st, httpapi.Options{InsecureCookies: *insecure, ClientIPHeader: *ipHeader, SourceURL: *source})
+	api := httpapi.New(st, httpapi.Options{InsecureCookies: *insecure, ClientIPHeader: *ipHeader, SourceURL: *source, Data: data})
 	srv := &http.Server{Addr: *addr, Handler: api.Handler(), ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute}
 	go func() {

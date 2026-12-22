@@ -41,8 +41,9 @@ detonator-agent run                                 # sends the running game's m
 ```
 
 So far: accounts, sign-in, device pairing ([`docs/api.md`](docs/api.md)) and the sync that carries
-the game's memory from the handheld to the server ([`docs/protocol.md`](docs/protocol.md)). Decoding that memory
-into a team, a bag and a page comes next.
+the game's memory from the handheld to the server ([`docs/protocol.md`](docs/protocol.md)). The server decodes Pokémon FireRed and Emerald
+into a team, a bag, badges, PC boxes and battles (`GET /v0/devices/{id}/state`); names come from an optional
+[data pack](docs/data-pack.md). The page comes next.
 
 ## License
 

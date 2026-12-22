@@ -22,3 +22,4 @@ context, decision, consequences. A decision is never edited after it is accepted
 | [0015](0015-device-shows-pairing-code.md) | The handheld shows the pairing code; the person types it on the site | Accepted |
 | [0016](0016-live-connection-libraries.md) | Libraries for the live connection | Superseded by 0017 |
 | [0017](0017-http-sync-and-sse.md) | Plain HTTP from the handheld, Server-Sent Events to the page; no WebSocket | Accepted |
+| [0018](0018-decoders-and-data-pack.md) | Decoders answer with ids; the game's own names come from a data pack | Accepted |

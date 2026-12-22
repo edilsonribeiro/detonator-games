@@ -52,23 +52,44 @@ func (s *Server) sync(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.hub.Sync(d.ID, head, frames, now))
 }
 
-// liveStatus tells the owner what their handheld is sending. It never returns game memory.
-func (s *Server) liveStatus(w http.ResponseWriter, r *http.Request, u store.User) {
+// ownDevice answers 404 unless the device in the path belongs to the signed-in user.
+// Someone else's device looks exactly like a missing one.
+func (s *Server) ownDevice(w http.ResponseWriter, r *http.Request, u store.User) (int64, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "not_found")
-		return
-	}
-	list, err := s.store.Devices(r.Context(), u.ID)
-	if err != nil {
-		s.internal(w, err)
-		return
-	}
-	for _, d := range list {
-		if d.ID == id {
-			writeJSON(w, http.StatusOK, s.hub.Snapshot(id, s.opt.Now()))
-			return
+	if err == nil {
+		var list []store.Device
+		if list, err = s.store.Devices(r.Context(), u.ID); err != nil {
+			s.internal(w, err)
+			return 0, false
+		}
+		for _, d := range list {
+			if d.ID == id {
+				return id, true
+			}
 		}
 	}
-	writeError(w, http.StatusNotFound, "not_found") // someone else's device looks the same as a missing one
+	writeError(w, http.StatusNotFound, "not_found")
+	return 0, false
+}
+
+// liveStatus tells the owner what their handheld is sending. It never returns game memory.
+func (s *Server) liveStatus(w http.ResponseWriter, r *http.Request, u store.User) {
+	if id, ok := s.ownDevice(w, r, u); ok {
+		writeJSON(w, http.StatusOK, s.hub.Snapshot(id, s.opt.Now()))
+	}
+}
+
+// gameState is what the page shows: the running game decoded into a team, a bag and so on.
+func (s *Server) gameState(w http.ResponseWriter, r *http.Request, u store.User) {
+	id, ok := s.ownDevice(w, r, u)
+	if !ok {
+		return
+	}
+	now := s.opt.Now()
+	snap := s.hub.Snapshot(id, now)
+	var state any
+	if sess := s.hub.Get(id); sess != nil {
+		state = sess.State(s.opt.Data, now)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"online": snap.Online, "game": snap.Game, "profile": snap.Profile, "state": state})
 }

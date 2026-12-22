@@ -242,6 +242,16 @@ func (s *Session) Memory(name string) []byte {
 	return append([]byte(nil), s.memory(name)...)
 }
 
+// State decodes the game's state from what has arrived, or nil when there is nothing to show yet.
+func (s *Session) State(data *games.Data, now time.Time) any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.profile == nil || now.Sub(s.last) >= OnlineWindow {
+		return nil
+	}
+	return s.profile.State(s.memory, data)
+}
+
 // Hub tracks the session of each syncing device. A device has at most one.
 type Hub struct {
 	mu       sync.Mutex

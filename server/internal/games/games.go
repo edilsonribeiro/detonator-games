@@ -1,5 +1,5 @@
 // Package games knows, for each supported game, which memory the server needs (ADR 0004).
-// Turning that memory into a team, a bag and so on is the decoders' job and comes next.
+// and how to turn that memory into a team, a bag and so on.
 package games
 
 import (
@@ -31,6 +31,9 @@ type Profile interface {
 	// Regions lists what to read now. It may depend on memory already received:
 	// that is how regions behind pointers are followed.
 	Regions(mem Memory) []Region
+	// State turns the memory received so far into what the page shows, or nil while too little has arrived.
+	// data may be nil: names are then left empty.
+	State(mem Memory, data *Data) any
 }
 
 // Lookup finds the profile for a running game, or nil when the game is not supported.

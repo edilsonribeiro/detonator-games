@@ -28,10 +28,17 @@ The handheld shows a code and the person types it on the site.
 | `GET /v0/device` | agent, `Authorization: Bearer <token>` | | `200` `device_id`, `name` |
 | `GET /v0/devices` | signed in | | `200` `devices`: `id`, `name`, `created_at`, `last_seen`, `online`, `game` |
 | `GET /v0/devices/{id}/live` | signed in | | `200` `online`, `since`, `last_sync`, `agent`, `source`, `game`, `profile`, `regions` (name, address, length, `received_at`); `404` if it is not yours |
+| `GET /v0/devices/{id}/state` | signed in | | `200` `online`, `game`, `profile`, `state`; `404` if it is not yours |
 | `POST /v0/agent/sync` | agent, `Authorization: Bearer <token>` | binary, see [protocol.md](protocol.md) | `200` `session`, `interval_ms`, `regions` |
 | `DELETE /v0/devices/{id}` | signed in | | `204`; `404` if it is not yours |
 
 An account holds at most 10 devices.
+
+`/state` is what the page shows: the running game decoded. `state` is `null` while the handheld is offline, the
+game is not supported, or too little memory has arrived. For a generation 3 Pokémon game it has `player` (name,
+gender, play time, money, coins), `badges` (8 booleans), `pokedex`, `location`, `party`, `bag` (pockets), `pc`
+(boxes and stored items; `null` until the boxes arrive) and `battle` (`null` outside battles). Everything carries
+ids; names are filled in when the server has a [data pack](data-pack.md).
 
 `/live` is a diagnostic view: it tells which regions of memory arrived and when, never their bytes.
 `profile` is the supported game the server recognized, or `null`.
