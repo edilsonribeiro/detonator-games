@@ -16,6 +16,6 @@ Go's standard library has WebSocket, and Rust's has no HTTP client, TLS or JSON.
 - The agent is a single binary of about 5 MB (x86-64 build) using about 4 MB of memory, with no dependency on the handheld's
   TLS library or certificate store (firmwares differ and are often out of date). It still links to the system's
   C library; whether to link it statically is decided with the first real device.
-- `rustls` uses `ring`, which has C and assembly: cross-compiling to the handheld needs an ARM C compiler.
-  Not set up yet; to do with the first real device.
+- `rustls` uses `ring`, which has C and assembly: cross-compiling to the handheld needs a C compiler for ARM.
+  `cargo zigbuild --target aarch64-unknown-linux-gnu.2.28` provides one (zig) and pins an old C library version.
 - Bundled root certificates only change with an agent release.

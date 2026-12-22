@@ -36,6 +36,15 @@ var gen3Profiles = []*gen3{
 		battleMons: 0x02024084, battlersCount: 0x0202406C, battleType: 0x02022FEC, inBattle: 0x030022C0 + 0x439,
 		saveBlock1Len: 0x3D88, saveBlock2Len: 0xF2C, storageLen: 0x83D0, battleMonsLength: 0x58 * 4,
 	},
+	{ // Emerald built from the pokeemerald sources with `make modern`: the compiler places RAM differently.
+		// Addresses from that build's .map file, checked against a running game by the prototype.
+		// Such builds usually keep the original file name, so they are matched by checksum only.
+		id: "pokemon-emerald", crc32: []string{"79e98d22"},
+		pointers:   0x030071F0,
+		partyCount: 0x02036FF1, party: 0x02036FF4, enemyParty: 0x0203724C,
+		battleMons: 0x02001438, battlersCount: 0x0200141C, battleType: 0x0200039C, inBattle: 0x030036CC + 0x439,
+		saveBlock1Len: 0x3D88, saveBlock2Len: 0xF2C, storageLen: 0x83D0, battleMonsLength: 0x58 * 4,
+	},
 }
 
 func (g *gen3) ID() string { return g.id }

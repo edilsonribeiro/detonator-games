@@ -30,6 +30,9 @@ cd server && go test ./... && go build -o bin/ ./cmd/...   # server
 cd server && DETONATOR_AGENT_BIN=$PWD/../agent/target/release/detonator-agent go test ./... -run EndToEnd
 ```
 
+No handheld on your desk? [`dev/handheld-sim`](dev/handheld-sim/README.md) runs the real RetroArch and the ARM64
+agent in a container, with your own ROM.
+
 On the handheld (RetroArch with Network Commands enabled):
 
 ```sh
