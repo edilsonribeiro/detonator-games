@@ -11,8 +11,9 @@ context, decision, consequences. A decision is never edited after it is accepted
 | [0004](0004-decoders-on-server.md) | Game decoders run on the server; the agent sends raw memory | Accepted |
 | [0005](0005-agent-in-rust.md) | Device agent in Rust | Accepted |
 | [0006](0006-server-in-go.md) | Server in Go | Accepted |
-| [0007](0007-passwordless-login.md) | Passwordless login: e-mail code for people, pairing code for devices | Accepted |
+| [0007](0007-passwordless-login.md) | Passwordless login: e-mail code for people, pairing code for devices | Superseded by 0012 |
 | [0008](0008-english-first-i18n.md) | English codebase, translated interface | Accepted |
 | [0009](0009-first-release-scope.md) | First release: Pokémon generation 3 only | Accepted |
 | [0010](0010-monorepo.md) | One repository for agent, server and web page | Accepted |
-| [0011](0011-email-resend.md) | Login e-mails through Resend | Accepted |
+| [0011](0011-email-resend.md) | Login e-mails through Resend | Superseded by 0012 |
+| [0012](0012-username-password-login.md) | Username and password login, no e-mail | Accepted |

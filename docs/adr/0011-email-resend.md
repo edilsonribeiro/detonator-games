@@ -1,6 +1,6 @@
 # 11. Login e-mails through Resend
 
-Date: 2026-12-22 · Status: Accepted
+Date: 2026-12-22 · Status: Superseded by [0012](0012-username-password-login.md)
 
 ## Context
 Passwordless login (0007) needs to send one-time codes by e-mail, reliably, from a domain with SPF, DKIM and DMARC.

@@ -1,6 +1,6 @@
 # 7. Passwordless login: e-mail code for people, pairing code for devices
 
-Date: 2026-12-22 · Status: Accepted
+Date: 2026-12-22 · Status: Superseded by [0012](0012-username-password-login.md)
 
 ## Context
 Each person must see only their own devices, securely, with the simplest possible login.
