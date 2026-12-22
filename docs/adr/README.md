@@ -18,3 +18,4 @@ context, decision, consequences. A decision is never edited after it is accepted
 | [0011](0011-email-resend.md) | Login e-mails through Resend | Superseded by 0012 |
 | [0012](0012-username-password-login.md) | Username and password login, no e-mail | Accepted |
 | [0013](0013-memory-sources.md) | Memory sources behind one interface; RetroArch first | Accepted |
+| [0014](0014-sqlite.md) | SQLite for accounts and devices | Accepted |
