@@ -1,0 +1,23 @@
+{{define "title"}}{{.T "home.title"}} · Detonator{{end}}
+{{define "content"}}
+<h1>{{.T "home.title"}}</h1>
+{{template "messages" .}}
+{{if .Devices}}
+<ul class="devices">
+  {{range .Devices}}
+  <li>
+    <a href="/d/{{.ID}}"><span class="dot{{if .Online}} on{{end}}"></span> {{.Name}}</a>
+    <span class="muted">{{if .Online}}{{$.T "status.online"}}{{if .Game}} · {{.Game}}{{end}}{{else if .LastSeen}}{{$.T "home.last_seen" ($.When .LastSeen)}}{{else}}{{$.T "home.never_seen"}}{{end}}</span>
+    <form method="post" action="/devices/{{.ID}}/remove" hx-boost="true" hx-confirm="{{$.T "home.remove_confirm"}}"><button class="link">{{$.T "home.remove"}}</button></form>
+  </li>
+  {{end}}
+</ul>
+{{else}}<p class="muted">{{.T "home.none"}}</p>{{end}}
+
+<h2>{{.T "home.add"}}</h2>
+<p class="muted">{{.T "home.add_explain"}}</p>
+<form method="post" action="/devices/claim" class="inline">
+  <label>{{.T "home.code"}} <input name="code" class="codeinput" placeholder="ABCD-EFGH" autocomplete="off" autocapitalize="characters" maxlength="12" required></label>
+  <button>{{.T "home.add_submit"}}</button>
+</form>
+{{end}}

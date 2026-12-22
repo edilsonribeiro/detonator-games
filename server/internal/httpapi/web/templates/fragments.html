@@ -1,0 +1,79 @@
+{{/* The live parts of the device page. Each is sent again over SSE only when its HTML changed. */}}
+
+{{define "summary"}}
+<p class="status"><span class="dot{{if .Snap.Online}} on{{end}}"></span> {{if .Snap.Online}}{{.T "status.online"}}{{else}}{{.T "status.offline"}}{{end}}{{if .Snap.Game}} · {{.Snap.Game.Name}}{{end}}</p>
+{{if not .Snap.Online}}<p class="muted">{{.T "device.offline"}}</p>
+{{else if not .Snap.Game}}<p class="muted">{{.T "device.nothing_running"}}</p>
+{{else if not .Snap.Profile}}<p class="muted">{{.T "device.unsupported" .Snap.Game.Name}}</p>
+{{else if not .State}}<p class="muted">{{.T "device.waiting" .Snap.Game.Name}}</p>
+{{else}}{{with .State}}
+<h1>{{.Player.Name}}</h1>
+<dl class="facts">
+  <div><dt>{{$.T "device.play_time"}}</dt><dd>{{.Player.PlayTime}}</dd></div>
+  <div><dt>{{$.T "device.money"}}</dt><dd>{{.Player.Money}}</dd></div>
+  <div><dt>{{$.T "device.coins"}}</dt><dd>{{.Player.Coins}}</dd></div>
+  <div><dt>{{$.T "device.badges"}}</dt><dd><span class="badges">{{range .Badges}}<span class="badge{{if .}} has{{end}}"></span>{{end}}</span> {{count .Badges}}/{{len .Badges}}</dd></div>
+  <div><dt>{{$.T "device.pokedex"}}</dt><dd>{{$.T "device.pokedex_value" .Pokedex.Caught .Pokedex.Seen}}</dd></div>
+</dl>
+{{end}}{{end}}
+{{end}}
+
+{{define "pokemon"}}{{with .P}}
+<article class="mon">
+  <header><strong>{{.Nickname}}</strong> <span class="muted">{{orid .Species.Name .Species.ID}}</span>
+    {{if .Level}}<span class="lv">{{$.T "device.level"}} {{.Level}}</span>{{end}}
+    {{if .Status}}<span class="tag">{{.Status}}</span>{{end}}{{if .Shiny}}<span class="tag">★ {{$.T "device.shiny"}}</span>{{end}}{{if .Egg}}<span class="tag">{{$.T "device.egg"}}</span>{{end}}</header>
+  {{if .MaxHP}}<div class="hp"><meter min="0" max="{{.MaxHP}}" low="{{fifth .MaxHP}}" high="{{half .MaxHP}}" optimum="{{.MaxHP}}" value="{{.HP}}"></meter> {{.HP}}/{{.MaxHP}}</div>{{end}}
+  <p class="muted">{{join .Types " / "}}{{if .Types}} · {{end}}{{.Nature}}{{if .Ability}} · {{.Ability}}{{end}}{{if .Item}} · {{$.T "device.item"}}: {{orid .Item.Name .Item.ID}}{{end}}</p>
+  <ul class="moves">{{range .Moves}}<li>{{orid .Name .ID}} <span class="muted">{{$.T "device.pp"}} {{.PP}}</span></li>{{end}}</ul>
+  {{if .Level}}<p class="stats"><span>{{$.T "stat.attack"}} {{.Stats.Attack}}</span> <span>{{$.T "stat.defense"}} {{.Stats.Defense}}</span> <span>{{$.T "stat.sp_attack"}} {{.Stats.SpAttack}}</span> <span>{{$.T "stat.sp_defense"}} {{.Stats.SpDefense}}</span> <span>{{$.T "stat.speed"}} {{.Stats.Speed}}</span></p>{{end}}
+</article>
+{{end}}{{end}}
+
+{{define "battler"}}{{with .B}}
+<article class="mon {{.Side}}">
+  <header><span class="tag">{{if eq .Side "player"}}{{$.T "device.side_player"}}{{else}}{{$.T "device.side_opponent"}}{{end}}</span>
+    <strong>{{.Nickname}}</strong> <span class="muted">{{orid .Species.Name .Species.ID}}</span>
+    <span class="lv">{{$.T "device.level"}} {{.Level}}</span>
+    {{if .Status}}<span class="tag">{{.Status}}</span>{{end}}{{if .Shiny}}<span class="tag">★ {{$.T "device.shiny"}}</span>{{end}}</header>
+  <div class="hp"><meter min="0" max="{{.MaxHP}}" low="{{fifth .MaxHP}}" high="{{half .MaxHP}}" optimum="{{.MaxHP}}" value="{{.HP}}"></meter> {{.HP}}/{{.MaxHP}}</div>
+  <p class="muted">{{join .Types " / "}}{{if .Ability}} · {{.Ability}}{{end}}{{if .Item}} · {{$.T "device.item"}}: {{orid .Item.Name .Item.ID}}{{end}}</p>
+  {{if .Stages}}<p class="stages">{{range $stat, $stage := .Stages}}<span class="tag">{{$.T (print "stat." $stat)}} {{signed $stage}}</span>{{end}}</p>{{end}}
+  <ul class="moves">{{range .Moves}}<li>{{orid .Name .ID}} <span class="muted">{{$.T "device.pp"}} {{.PP}}</span></li>{{end}}</ul>
+</article>
+{{end}}{{end}}
+
+{{define "battle"}}{{if .State}}{{with .State.Battle}}
+<h2>{{if eq .Kind "trainer"}}{{$.T "device.battle_trainer"}}{{else}}{{$.T "device.battle_wild"}}{{end}}{{if .Double}} <span class="muted">· {{$.T "device.battle_double"}}</span>{{end}}</h2>
+<div class="grid">{{range .Field}}{{template "battler" ($.Bat .)}}{{end}}</div>
+{{if .OpponentParty}}<h3>{{$.T "device.opponent_party"}}</h3>
+<div class="grid">{{range .OpponentParty}}{{template "pokemon" ($.Mon .)}}{{end}}</div>{{end}}
+{{end}}{{end}}{{end}}
+
+{{define "party"}}{{if .State}}
+<h2>{{.T "device.party"}}</h2>
+<div class="grid">{{range .State.Party}}{{template "pokemon" ($.Mon .)}}{{else}}<p class="muted">{{.T "device.party_empty"}}</p>{{end}}</div>
+{{end}}{{end}}
+
+{{define "bag"}}{{if .State}}
+<h2>{{.T "device.bag"}}</h2>
+{{range .State.Bag}}
+<details><summary>{{$.T (print "pocket." .Pocket)}} <span class="muted">({{len .Items}})</span></summary>
+  {{if .Items}}<ul class="items">{{range .Items}}<li>{{orid .Name .ID}} <span class="muted">× {{.Quantity}}</span></li>{{end}}</ul>{{else}}<p class="muted">{{$.T "device.bag_empty"}}</p>{{end}}
+</details>
+{{end}}
+{{end}}{{end}}
+
+{{define "pc"}}{{if .State}}{{with .State.PC}}
+<h2>{{$.T "device.pc"}}</h2>
+{{range .Boxes}}{{if .Pokemon}}
+<details><summary>{{.Name}} <span class="muted">({{len .Pokemon}})</span></summary>
+  <ul class="items">{{range .Pokemon}}<li>{{orid .Species.Name .Species.ID}}{{if .Level}} <span class="lv">{{$.T "device.level"}} {{.Level}}</span>{{end}} <span class="muted">{{.Nickname}}{{if .Shiny}} ★{{end}}{{if .Egg}} · {{$.T "device.egg"}}{{end}}</span></li>{{end}}</ul>
+</details>
+{{end}}{{end}}
+{{if .Items}}
+<details><summary>{{$.T "device.pc_items"}} <span class="muted">({{len .Items}})</span></summary>
+  <ul class="items">{{range .Items}}<li>{{orid .Name .ID}} <span class="muted">× {{.Quantity}}</span></li>{{end}}</ul>
+</details>
+{{end}}
+{{end}}{{end}}{{end}}

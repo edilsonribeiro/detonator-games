@@ -23,3 +23,4 @@ context, decision, consequences. A decision is never edited after it is accepted
 | [0016](0016-live-connection-libraries.md) | Libraries for the live connection | Superseded by 0017 |
 | [0017](0017-http-sync-and-sse.md) | Plain HTTP from the handheld, Server-Sent Events to the page; no WebSocket | Accepted |
 | [0018](0018-decoders-and-data-pack.md) | Decoders answer with ids; the game's own names come from a data pack | Accepted |
+| [0019](0019-server-rendered-pages-with-htmx.md) | The site is HTML built by the server, with htmx and server-sent events | Accepted |

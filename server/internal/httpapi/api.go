@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -41,13 +42,19 @@ type Options struct {
 	SourceURL string
 	// Data is the data pack with the games' own names, or nil (answers then carry ids only).
 	Data *games.Data
-	Now  func() time.Time
+	// PageInterval is how often an open page is refreshed over server-sent events. Zero: one second.
+	PageInterval time.Duration
+	Now          func() time.Time
 }
 
 type Server struct {
 	store store.Store
 	hub   *live.Hub
 	opt   Options
+	site  *site
+	// closed ends the open live pages when the server shuts down.
+	closed    chan struct{}
+	closeOnce sync.Once
 
 	loginByIP, loginByUser, signupByIP, pairByIP, claimByUser *auth.Limiter
 }
@@ -56,8 +63,11 @@ func New(st store.Store, opt Options) *Server {
 	if opt.Now == nil {
 		opt.Now = time.Now
 	}
+	if opt.PageInterval <= 0 {
+		opt.PageInterval = time.Second
+	}
 	return &Server{
-		store: st, hub: live.NewHub(), opt: opt,
+		store: st, hub: live.NewHub(), opt: opt, site: newSite(), closed: make(chan struct{}),
 		loginByIP:   auth.NewLimiter(30, 15*time.Minute),
 		loginByUser: auth.NewLimiter(10, 15*time.Minute),
 		signupByIP:  auth.NewLimiter(10, time.Hour),
@@ -65,6 +75,9 @@ func New(st store.Store, opt Options) *Server {
 		claimByUser: auth.NewLimiter(10, 15*time.Minute),
 	}
 }
+
+// Close ends the open live pages, which otherwise never finish. Call it when shutting down.
+func (s *Server) Close() { s.closeOnce.Do(func() { close(s.closed) }) }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -84,12 +97,18 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v0/devices/{id}/live", s.withUser(s.liveStatus))
 	mux.HandleFunc("GET /v0/devices/{id}/state", s.withUser(s.gameState))
 	mux.HandleFunc("POST /v0/agent/sync", s.sync)
+	s.registerSite(mux)
+	// Requests that change something must come from this site itself (a browser says so in
+	// Sec-Fetch-Site or Origin). Programs that are not browsers, like the agent, send neither and pass.
+	guarded := http.NewCrossOriginProtection().Handler(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-store")
-		mux.ServeHTTP(w, r)
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		guarded.ServeHTTP(w, r)
 	})
 }
 
@@ -191,57 +210,54 @@ type credentials struct {
 	Password string `json:"password"`
 }
 
-func (c *credentials) normalize() { c.Username = strings.ToLower(strings.TrimSpace(c.Username)) }
-
-func (s *Server) signup(w http.ResponseWriter, r *http.Request) {
-	now, ip := s.opt.Now(), "ip:"+s.clientIP(r)
-	if !s.signupByIP.Allow(ip, now) {
-		writeError(w, http.StatusTooManyRequests, "too_many_attempts")
-		return
-	}
-	var in credentials
-	if !decode(w, r, &in) {
-		return
-	}
-	in.normalize()
-	if !usernameRE.MatchString(in.Username) {
-		writeError(w, http.StatusBadRequest, "invalid_username")
-		return
-	}
-	if !validPassword(in.Password) {
-		writeError(w, http.StatusBadRequest, "invalid_password")
-		return
-	}
-	s.signupByIP.Count(ip, now)
-	hash, err := auth.HashPassword(in.Password)
-	if err != nil {
-		s.internal(w, err)
-		return
-	}
-	recovery := auth.NewRecoveryCode()
-	u, err := s.store.CreateUser(r.Context(), in.Username, hash, auth.HashToken(auth.NormalizeCode(recovery)), now)
-	if errors.Is(err, store.ErrUsernameTaken) {
-		writeError(w, http.StatusConflict, "username_taken")
-		return
-	}
-	if err == nil {
-		err = s.startSession(r.Context(), w, u.ID)
-	}
-	if err != nil {
-		s.internal(w, err)
-		return
-	}
-	// The recovery code is shown this once and never again.
-	writeJSON(w, http.StatusCreated, map[string]string{"username": u.Username, "recovery_code": recovery})
+// failure is a refused operation: an HTTP status and a stable code that the page translates.
+// The JSON API and the HTML pages share the operations below and differ only in how they answer.
+type failure struct {
+	status int
+	code   string
 }
 
-// attempt applies the shared login and recovery limits. It returns false after answering 429.
-func (s *Server) attempt(w http.ResponseWriter, ip, user string, now time.Time) bool {
-	if !s.loginByIP.Allow(ip, now) || !s.loginByUser.Allow(user, now) {
-		writeError(w, http.StatusTooManyRequests, "too_many_attempts")
-		return false
+func (s *Server) broken(err error) *failure {
+	log.Printf("internal error: %v", err)
+	return &failure{http.StatusInternalServerError, "internal"}
+}
+
+func normalizeUsername(v string) string { return strings.ToLower(strings.TrimSpace(v)) }
+
+func (s *Server) doSignup(r *http.Request, username, password string) (store.User, string, *failure) {
+	now, ip := s.opt.Now(), "ip:"+s.clientIP(r)
+	if !s.signupByIP.Allow(ip, now) {
+		return store.User{}, "", &failure{http.StatusTooManyRequests, "too_many_attempts"}
 	}
-	return true
+	username = normalizeUsername(username)
+	if !usernameRE.MatchString(username) {
+		return store.User{}, "", &failure{http.StatusBadRequest, "invalid_username"}
+	}
+	if !validPassword(password) {
+		return store.User{}, "", &failure{http.StatusBadRequest, "invalid_password"}
+	}
+	s.signupByIP.Count(ip, now)
+	hash, err := auth.HashPassword(password)
+	if err != nil {
+		return store.User{}, "", s.broken(err)
+	}
+	recovery := auth.NewRecoveryCode()
+	u, err := s.store.CreateUser(r.Context(), username, hash, auth.HashToken(auth.NormalizeCode(recovery)), now)
+	if errors.Is(err, store.ErrUsernameTaken) {
+		return store.User{}, "", &failure{http.StatusConflict, "username_taken"}
+	}
+	if err != nil {
+		return store.User{}, "", s.broken(err)
+	}
+	return u, recovery, nil
+}
+
+// attempt applies the shared login and recovery limits.
+func (s *Server) attempt(ip, user string, now time.Time) *failure {
+	if !s.loginByIP.Allow(ip, now) || !s.loginByUser.Allow(user, now) {
+		return &failure{http.StatusTooManyRequests, "too_many_attempts"}
+	}
+	return nil
 }
 
 func (s *Server) failed(ip, user string, now time.Time) {
@@ -249,35 +265,93 @@ func (s *Server) failed(ip, user string, now time.Time) {
 	s.loginByUser.Count(user, now)
 }
 
+func (s *Server) doLogin(r *http.Request, username, password string) (store.User, *failure) {
+	username = normalizeUsername(username)
+	now, ip, key := s.opt.Now(), "ip:"+s.clientIP(r), "user:"+username
+	if f := s.attempt(ip, key, now); f != nil {
+		return store.User{}, f
+	}
+	u, err := s.store.UserByUsername(r.Context(), username)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return store.User{}, s.broken(err)
+	}
+	ok := false
+	if err == nil {
+		ok = auth.VerifyPassword(password, u.PasswordHash)
+	} else {
+		auth.VerifyDummy(password) // same time and same answer as a wrong password
+	}
+	if !ok {
+		s.failed(ip, key, now)
+		return store.User{}, &failure{http.StatusUnauthorized, "invalid_login"}
+	}
+	s.loginByUser.Reset(key)
+	return u, nil
+}
+
+// doRecover sets a new password with the recovery code and returns the code that replaces it.
+func (s *Server) doRecover(r *http.Request, username, code, newPassword string) (store.User, string, *failure) {
+	username = normalizeUsername(username)
+	if !validPassword(newPassword) {
+		return store.User{}, "", &failure{http.StatusBadRequest, "invalid_password"}
+	}
+	now, ip, key := s.opt.Now(), "ip:"+s.clientIP(r), "user:"+username
+	if f := s.attempt(ip, key, now); f != nil {
+		return store.User{}, "", f
+	}
+	u, err := s.store.UserByUsername(r.Context(), username)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return store.User{}, "", s.broken(err)
+	}
+	given := auth.HashToken(auth.NormalizeCode(code))
+	if err != nil || !auth.SameHash(given, u.RecoveryHash) {
+		s.failed(ip, key, now)
+		return store.User{}, "", &failure{http.StatusUnauthorized, "invalid_recovery"}
+	}
+	hash, err := auth.HashPassword(newPassword)
+	if err != nil {
+		return store.User{}, "", s.broken(err)
+	}
+	recovery := auth.NewRecoveryCode() // the used code dies; a new one replaces it
+	if err := s.store.UpdateCredentials(r.Context(), u.ID, hash, auth.HashToken(auth.NormalizeCode(recovery))); err != nil {
+		return store.User{}, "", s.broken(err)
+	}
+	s.loginByUser.Reset(key)
+	return u, recovery, nil
+}
+
+func (s *Server) signup(w http.ResponseWriter, r *http.Request) {
+	var in credentials
+	if !decode(w, r, &in) {
+		return
+	}
+	u, recovery, f := s.doSignup(r, in.Username, in.Password)
+	if f == nil {
+		if err := s.startSession(r.Context(), w, u.ID); err != nil {
+			f = s.broken(err)
+		}
+	}
+	if f != nil {
+		writeError(w, f.status, f.code)
+		return
+	}
+	// The recovery code is shown this once and never again.
+	writeJSON(w, http.StatusCreated, map[string]string{"username": u.Username, "recovery_code": recovery})
+}
+
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	var in credentials
 	if !decode(w, r, &in) {
 		return
 	}
-	in.normalize()
-	now, ip, key := s.opt.Now(), "ip:"+s.clientIP(r), "user:"+in.Username
-	if !s.attempt(w, ip, key, now) {
-		return
+	u, f := s.doLogin(r, in.Username, in.Password)
+	if f == nil {
+		if err := s.startSession(r.Context(), w, u.ID); err != nil {
+			f = s.broken(err)
+		}
 	}
-	u, err := s.store.UserByUsername(r.Context(), in.Username)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		s.internal(w, err)
-		return
-	}
-	ok := false
-	if err == nil {
-		ok = auth.VerifyPassword(in.Password, u.PasswordHash)
-	} else {
-		auth.VerifyDummy(in.Password) // same time and same answer as a wrong password
-	}
-	if !ok {
-		s.failed(ip, key, now)
-		writeError(w, http.StatusUnauthorized, "invalid_login")
-		return
-	}
-	s.loginByUser.Reset(key)
-	if err := s.startSession(r.Context(), w, u.ID); err != nil {
-		s.internal(w, err)
+	if f != nil {
+		writeError(w, f.status, f.code)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"username": u.Username})
@@ -292,39 +366,14 @@ func (s *Server) recover(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	in.Username = strings.ToLower(strings.TrimSpace(in.Username))
-	if !validPassword(in.NewPassword) {
-		writeError(w, http.StatusBadRequest, "invalid_password")
-		return
+	u, recovery, f := s.doRecover(r, in.Username, in.RecoveryCode, in.NewPassword)
+	if f == nil {
+		if err := s.startSession(r.Context(), w, u.ID); err != nil {
+			f = s.broken(err)
+		}
 	}
-	now, ip, key := s.opt.Now(), "ip:"+s.clientIP(r), "user:"+in.Username
-	if !s.attempt(w, ip, key, now) {
-		return
-	}
-	u, err := s.store.UserByUsername(r.Context(), in.Username)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		s.internal(w, err)
-		return
-	}
-	given := auth.HashToken(auth.NormalizeCode(in.RecoveryCode))
-	if err != nil || !auth.SameHash(given, u.RecoveryHash) {
-		s.failed(ip, key, now)
-		writeError(w, http.StatusUnauthorized, "invalid_recovery")
-		return
-	}
-	hash, err := auth.HashPassword(in.NewPassword)
-	if err != nil {
-		s.internal(w, err)
-		return
-	}
-	recovery := auth.NewRecoveryCode() // the used code dies; a new one replaces it
-	if err := s.store.UpdateCredentials(r.Context(), u.ID, hash, auth.HashToken(auth.NormalizeCode(recovery))); err != nil {
-		s.internal(w, err)
-		return
-	}
-	s.loginByUser.Reset(key)
-	if err := s.startSession(r.Context(), w, u.ID); err != nil {
-		s.internal(w, err)
+	if f != nil {
+		writeError(w, f.status, f.code)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"username": u.Username, "recovery_code": recovery})
@@ -365,11 +414,11 @@ func toJSON(d store.Device) deviceJSON {
 	return out
 }
 
-func (s *Server) devices(w http.ResponseWriter, r *http.Request, u store.User) {
+// deviceList is the user's handhelds, with what each is doing now.
+func (s *Server) deviceList(r *http.Request, u store.User) ([]deviceJSON, error) {
 	list, err := s.store.Devices(r.Context(), u.ID)
 	if err != nil {
-		s.internal(w, err)
-		return
+		return nil, err
 	}
 	out := make([]deviceJSON, 0, len(list))
 	for _, d := range list {
@@ -382,23 +431,40 @@ func (s *Server) devices(w http.ResponseWriter, r *http.Request, u store.User) {
 		}
 		out = append(out, j)
 	}
+	return out, nil
+}
+
+func (s *Server) devices(w http.ResponseWriter, r *http.Request, u store.User) {
+	out, err := s.deviceList(r, u)
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"devices": out})
 }
 
-func (s *Server) revokeDevice(w http.ResponseWriter, r *http.Request, u store.User) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+// doRevoke removes one of the user's handhelds. Someone else's looks the same as a missing one.
+func (s *Server) doRevoke(r *http.Request, u store.User, idText string) *failure {
+	id, err := strconv.ParseInt(idText, 10, 64)
 	if err == nil {
 		err = s.store.RevokeDevice(r.Context(), u.ID, id, s.opt.Now())
 	}
 	switch {
 	case err == nil:
 		s.hub.Drop(id) // what a revoked handheld sent is forgotten at once
-		w.WriteHeader(http.StatusNoContent)
+		return nil
 	case errors.Is(err, store.ErrNotFound) || errors.Is(err, strconv.ErrSyntax) || errors.Is(err, strconv.ErrRange):
-		writeError(w, http.StatusNotFound, "not_found") // someone else's device looks the same as a missing one
-	default:
-		s.internal(w, err)
+		return &failure{http.StatusNotFound, "not_found"}
 	}
+	return s.broken(err)
+}
+
+func (s *Server) revokeDevice(w http.ResponseWriter, r *http.Request, u store.User) {
+	if f := s.doRevoke(r, u, r.PathValue("id")); f != nil {
+		writeError(w, f.status, f.code)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // Pairing: the handheld shows a code and the person types it on the site, where typing is easy (ADR 0015).
@@ -434,31 +500,39 @@ func (s *Server) startPairing(w http.ResponseWriter, r *http.Request) {
 		"expires_at": expires.UTC().Format(time.RFC3339), "interval_seconds": int(pollInterval.Seconds())})
 }
 
-// claim is called by the signed-in person with the code the handheld is showing.
-func (s *Server) claim(w http.ResponseWriter, r *http.Request, u store.User) {
+// doClaim links the handheld showing this code to the user and returns the handheld's name.
+func (s *Server) doClaim(r *http.Request, u store.User, code string) (string, *failure) {
 	now, key := s.opt.Now(), "user:"+u.Username
 	if !s.claimByUser.Allow(key, now) {
-		writeError(w, http.StatusTooManyRequests, "too_many_attempts")
-		return
+		return "", &failure{http.StatusTooManyRequests, "too_many_attempts"}
 	}
+	name, err := s.store.ClaimPairing(r.Context(), auth.HashToken(auth.NormalizeCode(code)), u.ID, now)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		s.claimByUser.Count(key, now) // guessing codes could capture someone else's handheld
+		return "", &failure{http.StatusBadRequest, "invalid_code"}
+	case errors.Is(err, store.ErrTooManyDevices):
+		return "", &failure{http.StatusConflict, "too_many_devices"}
+	case err != nil:
+		return "", s.broken(err)
+	}
+	return name, nil
+}
+
+// claim is called by the signed-in person with the code the handheld is showing.
+func (s *Server) claim(w http.ResponseWriter, r *http.Request, u store.User) {
 	var in struct {
 		Code string `json:"code"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
-	name, err := s.store.ClaimPairing(r.Context(), auth.HashToken(auth.NormalizeCode(in.Code)), u.ID, now)
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		s.claimByUser.Count(key, now) // guessing codes could capture someone else's handheld
-		writeError(w, http.StatusBadRequest, "invalid_code")
-	case errors.Is(err, store.ErrTooManyDevices):
-		writeError(w, http.StatusConflict, "too_many_devices")
-	case err != nil:
-		s.internal(w, err)
-	default:
-		writeJSON(w, http.StatusOK, map[string]string{"name": name})
+	name, f := s.doClaim(r, u, in.Code)
+	if f != nil {
+		writeError(w, f.status, f.code)
+		return
 	}
+	writeJSON(w, http.StatusOK, map[string]string{"name": name})
 }
 
 // pollPairing is called by the agent until the person claims the code; then it hands out the device token, once.

@@ -64,3 +64,19 @@ Over the limit the answer is `429 too_many_attempts`. Limits live in memory and 
 `bad_request`, `json_required`, `invalid_username`, `invalid_password`, `username_taken`, `invalid_login`,
 `invalid_recovery`, `not_signed_in`, `too_many_attempts`, `invalid_code`, `invalid_pairing`, `invalid_name`, `too_many_devices`,
 `invalid_device_token`, `unsupported_protocol`, `too_large`, `not_found`, `internal`.
+
+## The site
+
+The same server serves the pages people use. They are HTML, not part of the versioned API, and may change.
+
+| Path | What it is |
+|---|---|
+| `/` | Your handhelds and the form to add one by its code. Redirects to `/login` when signed out. |
+| `/login`, `/signup`, `/recover` | Forms. Signing up and resetting the password show the recovery code once. |
+| `/d/{id}` | One handheld's game, live. `404` if it is not yours. |
+| `/d/{id}/events` | The page's live channel: server-sent events named `summary`, `battle`, `party`, `bag` and `pc`, each carrying that part's HTML, sent only when it changed. At most 8 open per account (`429`). |
+| `/static/…` | Stylesheet and htmx. |
+
+Add `?lang=en` or `?lang=pt-BR` to any page to change the language; it is remembered in a cookie.
+
+A `POST`, `PUT` or `DELETE` that a browser sends from another site is refused with `403`, on every path.

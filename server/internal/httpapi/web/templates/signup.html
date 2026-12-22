@@ -1,0 +1,13 @@
+{{define "title"}}{{.T "signup.title"}} · Detonator{{end}}
+{{define "content"}}
+<h1>{{.T "signup.title"}}</h1>
+{{template "messages" .}}
+<form method="post" action="/signup" class="stack">
+  <label>{{.T "login.username"}} <input name="username" value="{{.Form.username}}" autocomplete="username" autocapitalize="none" minlength="3" maxlength="32" required autofocus>
+    <small>{{.T "signup.username_hint"}}</small></label>
+  <label>{{.T "login.password"}} <input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
+    <small>{{.T "signup.password_hint"}}</small></label>
+  <button>{{.T "signup.submit"}}</button>
+</form>
+<p class="muted">{{.T "signup.have_account"}} <a href="/login">{{.T "login.title"}}</a></p>
+{{end}}

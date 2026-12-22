@@ -1,0 +1,12 @@
+{{define "title"}}{{.T "login.title"}} · Detonator{{end}}
+{{define "content"}}
+<p class="tagline">{{.T "app.tagline"}}</p>
+<h1>{{.T "login.title"}}</h1>
+{{template "messages" .}}
+<form method="post" action="/login" class="stack">
+  <label>{{.T "login.username"}} <input name="username" value="{{.Form.username}}" autocomplete="username" autocapitalize="none" required autofocus></label>
+  <label>{{.T "login.password"}} <input name="password" type="password" autocomplete="current-password" required></label>
+  <button>{{.T "login.submit"}}</button>
+</form>
+<p class="muted">{{.T "login.no_account"}} <a href="/signup">{{.T "login.create"}}</a> · <a href="/recover">{{.T "login.forgot"}}</a></p>
+{{end}}

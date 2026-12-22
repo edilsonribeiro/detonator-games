@@ -2,7 +2,7 @@
 
 Live status of the game running on your retro handheld, from anywhere, with optional tips and builds for that game.
 
-> Status: design. The decisions are in [`docs/adr/`](docs/adr/), the architecture in
+> Status: early, working end to end in development. The decisions are in [`docs/adr/`](docs/adr/), the architecture in
 > [`docs/architecture.md`](docs/architecture.md), the device protocol in [`docs/protocol.md`](docs/protocol.md).
 > It grows out of a working prototype for Pokémon FireRed and Emerald on an Anbernic RG35XX SP.
 
@@ -15,7 +15,7 @@ the server. The server understands each supported game and shows its state on a 
 |---|---|---|
 | Device agent (Knulli, Batocera) | Rust | `agent/` |
 | Server and game decoders | Go | `server/` |
-| Web page | HTML, CSS, JavaScript | `web/` |
+| Site | HTML built by the server, htmx | `server/internal/httpapi/web/` |
 
 First release: the generation 3 Pokémon games (FireRed, LeafGreen, Ruby, Sapphire, Emerald).
 
@@ -24,7 +24,7 @@ First release: the generation 3 Pokémon games (FireRed, LeafGreen, Ruby, Sapphi
 ```sh
 cd agent && cargo test && cargo build --release            # device agent
 cd server && go test ./... && go build -o bin/ ./cmd/...   # server
-./bin/detonator-server -insecure-cookies                   # http://localhost:8080, local development
+./bin/detonator-server -insecure-cookies                   # the site at http://localhost:8080, local development
 
 # the real agent against the server and a pretend RetroArch
 cd server && DETONATOR_AGENT_BIN=$PWD/../agent/target/release/detonator-agent go test ./... -run EndToEnd
@@ -43,7 +43,10 @@ detonator-agent run                                 # sends the running game's m
 So far: accounts, sign-in, device pairing ([`docs/api.md`](docs/api.md)) and the sync that carries
 the game's memory from the handheld to the server ([`docs/protocol.md`](docs/protocol.md)). The server decodes Pokémon FireRed and Emerald
 into a team, a bag, badges, PC boxes and battles (`GET /v0/devices/{id}/state`); names come from an optional
-[data pack](docs/data-pack.md). The page comes next.
+[data pack](docs/data-pack.md). The site shows it live, in English and Portuguese: sign up, type the code your
+handheld shows, open the handheld's page.
+
+Not there yet: the name of the place you are in, tips and builds, and running on a real handheld outside development.
 
 ## License
 

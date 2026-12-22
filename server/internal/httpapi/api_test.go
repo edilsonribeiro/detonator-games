@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -21,12 +22,19 @@ type env struct {
 	url   string
 	store *store.SQLite
 	api   *Server
+	mu    sync.Mutex // guards now where a live stream reads the clock while the test moves it
 	now   time.Time
 	clock func() time.Time // nil: the fixed e.now
 }
 
 // realClock makes the server use the wall clock, for tests that run real programs against it.
 func (e *env) realClock() { e.clock = time.Now }
+
+func (e *env) advance(d time.Duration) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.now = e.now.Add(d)
+}
 
 func jsonUnmarshal(t *testing.T, raw []byte, v any) {
 	t.Helper()
@@ -42,14 +50,16 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	e := &env{t: t, store: st, now: time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)}
-	e.api = New(st, Options{InsecureCookies: true, Now: func() time.Time {
+	e.api = New(st, Options{InsecureCookies: true, PageInterval: 20 * time.Millisecond, Now: func() time.Time {
 		if e.clock != nil {
 			return e.clock()
 		}
+		e.mu.Lock()
+		defer e.mu.Unlock()
 		return e.now
 	}})
 	srv := httptest.NewServer(e.api.Handler())
-	t.Cleanup(func() { srv.Close(); st.Close() })
+	t.Cleanup(func() { e.api.Close(); srv.Close(); st.Close() })
 	e.url = srv.URL
 	return e
 }

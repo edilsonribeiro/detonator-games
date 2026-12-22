@@ -1,0 +1,13 @@
+{{define "title"}}{{.T "recover.title"}} · Detonator{{end}}
+{{define "content"}}
+<h1>{{.T "recover.title"}}</h1>
+{{template "messages" .}}
+<form method="post" action="/recover" class="stack">
+  <label>{{.T "login.username"}} <input name="username" value="{{.Form.username}}" autocomplete="username" autocapitalize="none" required autofocus></label>
+  <label>{{.T "recover.code"}} <input name="recovery_code" autocomplete="off" autocapitalize="characters" required></label>
+  <label>{{.T "recover.new_password"}} <input name="new_password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
+    <small>{{.T "signup.password_hint"}}</small></label>
+  <button>{{.T "recover.submit"}}</button>
+</form>
+<p class="muted"><a href="/login">{{.T "login.title"}}</a></p>
+{{end}}

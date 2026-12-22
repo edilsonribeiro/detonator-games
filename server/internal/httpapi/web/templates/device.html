@@ -1,0 +1,12 @@
+{{define "title"}}{{.Device.Name}} · Detonator{{end}}
+{{define "content"}}
+<p><a href="/">← {{.T "device.back"}}</a></p>
+<p class="devname">{{.Device.Name}}</p>
+<div hx-ext="sse" sse-connect="/d/{{.Device.ID}}/events">
+  <section sse-swap="summary">{{.Frag.summary}}</section>
+  <section sse-swap="battle">{{.Frag.battle}}</section>
+  <section sse-swap="party">{{.Frag.party}}</section>
+  <section sse-swap="bag">{{.Frag.bag}}</section>
+  <section sse-swap="pc">{{.Frag.pc}}</section>
+</div>
+{{end}}
