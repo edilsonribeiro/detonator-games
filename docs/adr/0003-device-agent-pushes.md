@@ -3,7 +3,7 @@
 Date: 2026-12-22 · Status: Accepted
 
 ## Context
-The prototype ([pokemon-ao-vivo], private) pulls memory from RetroArch over UDP 55355, which only works on the same home network. The status
+The prototype (a private Python project) pulls memory from RetroArch over UDP 55355, which only works on the same home network. The status
 must be live (about once per second) and work on any Wi-Fi or phone hotspot. Third-party status (RetroAchievements
 rich presence) updates every two minutes and was rejected.
 
