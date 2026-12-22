@@ -54,6 +54,8 @@ type Store interface {
 	Devices(ctx context.Context, userID int64) ([]Device, error)
 	// RevokeDevice only revokes a device that belongs to userID.
 	RevokeDevice(ctx context.Context, userID, deviceID int64, now time.Time) error
+	// DeviceByToken finds the active device for a token without writing anything.
+	DeviceByToken(ctx context.Context, tokenHash string) (Device, error)
 	// TouchDevice finds the active device for a token and records that it was seen.
 	TouchDevice(ctx context.Context, tokenHash string, now time.Time) (Device, error)
 

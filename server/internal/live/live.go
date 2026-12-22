@@ -1,7 +1,10 @@
-// Package live holds what each connected device is sending right now. Nothing here is stored on disk.
+// Package live holds what each device is sending right now. Nothing here is stored on disk.
 package live
 
 import (
+	"crypto/rand"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"sync"
@@ -13,54 +16,100 @@ import (
 // Protocol is the agent protocol version this server speaks (docs/protocol.md).
 const Protocol = 0
 
-// MaxFrame is the largest frame an agent may send: one region of MaxRegion bytes plus its header.
 const (
+	// MaxRegion is the largest region a device may send.
 	MaxRegion = 64 * 1024
-	MaxFrame  = MaxRegion + 64
+	// MaxSync is the largest sync request: what the agent accepts to read (256 KiB) plus headers.
+	MaxSync = 320 * 1024
+	// Interval is how often a device is asked to sync.
+	Interval = time.Second
+	// OnlineWindow: a device that synced this recently is online.
+	OnlineWindow = 10 * time.Second
+	// SessionTTL: memory of a device that stopped syncing is dropped after this long.
+	SessionTTL = 5 * time.Minute
+
+	maxHeader = 4096
 )
 
-var ErrProtocol = errors.New("protocol error")
+var (
+	ErrMalformed = errors.New("malformed sync")
+	ErrProtocol  = errors.New("unsupported protocol version")
+)
 
-// Hello is the agent's first message, repeated whenever the running game changes.
-type Hello struct {
-	Type     string      `json:"type"`
+// Head is the JSON header of a sync request.
+type Head struct {
 	Protocol int         `json:"protocol"`
 	Agent    string      `json:"agent"`
 	Source   string      `json:"source"`
-	Game     *games.Game `json:"game"`
+	Session  string      `json:"session"` // the session the agent believes it is in; empty on its first sync
+	Game     *games.Game `json:"game"`    // null when nothing is running
 }
 
-type watchRegion struct {
+// Frame is one region reading inside a sync request.
+type Frame struct {
+	Address uint32
+	Bytes   []byte
+}
+
+// ParseSync decodes a sync request body:
+// header length (u32 LE) · header JSON · then, per reading: address (u32 LE) · length (u32 LE) · bytes.
+func ParseSync(body []byte) (Head, []Frame, error) {
+	var head Head
+	if len(body) < 4 {
+		return head, nil, ErrMalformed
+	}
+	n := int(binary.LittleEndian.Uint32(body))
+	body = body[4:]
+	if n > maxHeader || n > len(body) || json.Unmarshal(body[:n], &head) != nil {
+		return head, nil, ErrMalformed
+	}
+	if head.Protocol != Protocol {
+		return head, nil, ErrProtocol
+	}
+	body = body[n:]
+	var frames []Frame
+	for len(body) > 0 {
+		if len(body) < 8 {
+			return head, nil, ErrMalformed
+		}
+		address, length := binary.LittleEndian.Uint32(body), int(binary.LittleEndian.Uint32(body[4:]))
+		body = body[8:]
+		if length == 0 || length > MaxRegion || length > len(body) {
+			return head, nil, ErrMalformed
+		}
+		frames = append(frames, Frame{address, body[:length]})
+		body = body[length:]
+	}
+	return head, frames, nil
+}
+
+// WatchRegion is a region the agent is asked to read.
+type WatchRegion struct {
 	Address uint32 `json:"address"`
 	Length  int    `json:"length"`
 	EveryMS int64  `json:"every_ms"`
 }
 
-// WatchMessage is the text frame that tells the agent what to read.
-func WatchMessage(regions []games.Region) []byte {
-	out := struct {
-		Type    string        `json:"type"`
-		Regions []watchRegion `json:"regions"`
-	}{Type: "watch", Regions: make([]watchRegion, 0, len(regions))}
-	for _, r := range regions {
-		out.Regions = append(out.Regions, watchRegion{r.Address, r.Length, r.Every.Milliseconds()})
-	}
-	raw, _ := json.Marshal(out)
-	return raw
+// Reply answers a sync: the only thing the server ever tells an agent is what to read.
+type Reply struct {
+	Session    string        `json:"session"`
+	IntervalMS int64         `json:"interval_ms"`
+	Regions    []WatchRegion `json:"regions"`
 }
 
 // place identifies a region by where it is: both sides key their memory this way, so data
-// already sent stays valid when a new watch keeps the same region.
+// already sent stays valid when the watch keeps the same region.
 type place struct {
 	address uint32
 	length  int
 }
 
-// Session is one device's live connection.
+// Session is what the server knows about a device that is syncing.
 type Session struct {
 	mu       sync.Mutex
-	kick     func()
+	id       string
 	since    time.Time
+	last     time.Time
 	agent    string
 	source   string
 	game     *games.Game
@@ -79,18 +128,11 @@ func (s *Session) memory(name string) []byte {
 	return nil
 }
 
-// refresh recomputes the watch list. It reports whether the list changed, and forgets data of dropped regions.
-func (s *Session) refresh() bool {
+// refresh recomputes the watch list and forgets data of dropped regions.
+func (s *Session) refresh() {
 	var next []games.Region
 	if s.profile != nil {
 		next = s.profile.Regions(s.memory)
-	}
-	same := len(next) == len(s.regions)
-	for i := 0; same && i < len(next); i++ {
-		same = next[i] == s.regions[i]
-	}
-	if same {
-		return false
 	}
 	keep := make(map[place]bool, len(next))
 	for _, r := range next {
@@ -103,26 +145,6 @@ func (s *Session) refresh() bool {
 		}
 	}
 	s.regions = next
-	return true
-}
-
-// Hello handles a hello frame and returns the watch to send (always: it also answers "unsupported game").
-func (s *Session) Hello(raw []byte) ([]games.Region, error) {
-	var h Hello
-	if err := json.Unmarshal(raw, &h); err != nil || h.Type != "hello" || h.Protocol != Protocol {
-		return nil, ErrProtocol
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.agent, s.source, s.game, s.profile = clip(h.Agent), clip(h.Source), h.Game, nil
-	if h.Game != nil {
-		g := games.Game{System: clip(h.Game.System), Name: clip(h.Game.Name), CRC32: clip(h.Game.CRC32)}
-		s.game, s.profile = &g, games.Lookup(g)
-	}
-	// a new game: nothing read before is valid
-	s.regions, s.data, s.received = nil, map[place][]byte{}, map[place]time.Time{}
-	s.refresh()
-	return append([]games.Region(nil), s.regions...), nil
 }
 
 func clip(v string) string {
@@ -132,37 +154,39 @@ func clip(v string) string {
 	return v
 }
 
-// Data frame: kind (1) · address (u32 LE) · encoding (0 = raw) · bytes.
-const (
-	frameData   = 1
-	encodingRaw = 0
-	dataHeader  = 6
-)
+func sameGame(a, b *games.Game) bool {
+	return a == nil && b == nil || a != nil && b != nil && *a == *b
+}
 
-// Data handles a binary frame. It returns a new watch when the data changed what should be read.
-// Data for a region that is no longer watched is dropped: that is a normal race, not an error.
-func (s *Session) Data(frame []byte, now time.Time) ([]games.Region, error) {
-	if len(frame) < dataHeader || frame[0] != frameData || frame[5] != encodingRaw {
-		return nil, ErrProtocol
+// setGame starts over with another game (or none): nothing read before is valid.
+func (s *Session) setGame(g *games.Game) {
+	s.game, s.profile = g, nil
+	if g != nil {
+		s.profile = games.Lookup(*g)
 	}
-	address := uint32(frame[1]) | uint32(frame[2])<<8 | uint32(frame[3])<<16 | uint32(frame[4])<<24
-	body := frame[dataHeader:]
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	p := place{address, len(body)}
-	watched := false
+	s.regions, s.data, s.received = nil, map[place][]byte{}, map[place]time.Time{}
+	s.refresh()
+}
+
+// store keeps a reading if its region is being watched. Anything else is dropped:
+// an agent cannot make the server hold memory it did not ask for.
+func (s *Session) store(f Frame, now time.Time) {
+	p := place{f.Address, len(f.Bytes)}
 	for _, r := range s.regions {
-		watched = watched || (place{r.Address, r.Length}) == p
+		if (place{r.Address, r.Length}) == p {
+			s.data[p] = append([]byte(nil), f.Bytes...)
+			s.received[p] = now
+			return
+		}
 	}
-	if !watched {
-		return nil, nil
+}
+
+func (s *Session) reply() Reply {
+	out := Reply{Session: s.id, IntervalMS: Interval.Milliseconds(), Regions: make([]WatchRegion, 0, len(s.regions))}
+	for _, r := range s.regions {
+		out.Regions = append(out.Regions, WatchRegion{r.Address, r.Length, r.Every.Milliseconds()})
 	}
-	s.data[p] = append([]byte(nil), body...)
-	s.received[p] = now
-	if s.refresh() {
-		return append([]games.Region(nil), s.regions...), nil
-	}
-	return nil, nil
+	return out
 }
 
 // RegionStatus says whether a watched region has arrived. It never exposes game memory.
@@ -175,20 +199,27 @@ type RegionStatus struct {
 
 // Snapshot is a diagnostic view of a session.
 type Snapshot struct {
-	Online  bool           `json:"online"`
-	Since   *time.Time     `json:"since"`
-	Agent   string         `json:"agent"`
-	Source  string         `json:"source"`
-	Game    *games.Game    `json:"game"`
-	Profile *string        `json:"profile"`
-	Regions []RegionStatus `json:"regions"`
+	Online   bool           `json:"online"`
+	Since    *time.Time     `json:"since"`
+	LastSync *time.Time     `json:"last_sync"`
+	Agent    string         `json:"agent"`
+	Source   string         `json:"source"`
+	Game     *games.Game    `json:"game"`
+	Profile  *string        `json:"profile"`
+	Regions  []RegionStatus `json:"regions"`
 }
 
-func (s *Session) Snapshot() Snapshot {
+// Offline is the snapshot of a device that is not syncing.
+func Offline() Snapshot { return Snapshot{Regions: []RegionStatus{}} }
+
+func (s *Session) Snapshot(now time.Time) Snapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	since := s.since.UTC()
-	out := Snapshot{Online: true, Since: &since, Agent: s.agent, Source: s.source, Game: s.game, Regions: []RegionStatus{}}
+	if now.Sub(s.last) >= OnlineWindow {
+		return Offline()
+	}
+	since, last := s.since.UTC(), s.last.UTC()
+	out := Snapshot{Online: true, Since: &since, LastSync: &last, Agent: s.agent, Source: s.source, Game: s.game, Regions: []RegionStatus{}}
 	if s.profile != nil {
 		id := s.profile.ID()
 		out.Profile = &id
@@ -211,60 +242,99 @@ func (s *Session) Memory(name string) []byte {
 	return append([]byte(nil), s.memory(name)...)
 }
 
-// Hub tracks the session of each connected device. A device has at most one.
+// Hub tracks the session of each syncing device. A device has at most one.
 type Hub struct {
 	mu       sync.Mutex
 	sessions map[int64]*Session
+	touched  map[int64]time.Time
+	purged   time.Time
 }
 
-func NewHub() *Hub { return &Hub{sessions: map[int64]*Session{}} }
+func NewHub() *Hub { return &Hub{sessions: map[int64]*Session{}, touched: map[int64]time.Time{}} }
 
-// Attach registers a new connection for the device and disconnects the previous one, if any.
-// kick must close the connection; it may be called more than once.
-func (h *Hub) Attach(deviceID int64, kick func(), now time.Time) *Session {
-	s := &Session{kick: kick, since: now, data: map[place][]byte{}, received: map[place]time.Time{}}
+func newID() string {
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(b)
+}
+
+// Sync applies one sync request from a device and says what it should read from now on.
+//
+// The agent only sends what changed, so both sides must agree on what was already sent. The session id
+// is that agreement: when the agent's id is not the server's (first sync, server restarted, device idle
+// for too long) the server starts a new session and the agent sends everything again.
+func (h *Hub) Sync(deviceID int64, head Head, frames []Frame, now time.Time) Reply {
 	h.mu.Lock()
-	old := h.sessions[deviceID]
-	h.sessions[deviceID] = s
+	if now.Sub(h.purged) >= time.Minute {
+		h.purged = now
+		for id, s := range h.sessions {
+			s.mu.Lock()
+			idle := now.Sub(s.last) >= SessionTTL
+			s.mu.Unlock()
+			if idle {
+				delete(h.sessions, id)
+			}
+		}
+	}
+	s := h.sessions[deviceID]
+	fresh := s == nil || s.id != head.Session || head.Session == ""
+	if fresh {
+		s = &Session{id: newID(), since: now}
+		h.sessions[deviceID] = s
+	}
 	h.mu.Unlock()
-	if old != nil {
-		old.kick()
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.last, s.agent, s.source = now, clip(head.Agent), clip(head.Source)
+	game := head.Game
+	if game != nil {
+		game = &games.Game{System: clip(game.System), Name: clip(game.Name), CRC32: clip(game.CRC32)}
 	}
-	return s
+	if fresh || !sameGame(game, s.game) {
+		s.setGame(game) // readings sent along belong to what the agent thought was being watched
+		return s.reply()
+	}
+	for _, f := range frames {
+		s.store(f, now)
+	}
+	s.refresh() // what arrived may change what to read: that is how pointers are followed
+	return s.reply()
 }
 
-// Detach forgets the session when its connection ends (unless a newer one already replaced it).
-func (h *Hub) Detach(deviceID int64, s *Session) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.sessions[deviceID] == s {
-		delete(h.sessions, deviceID)
-	}
-}
-
-// Get returns the device's session, or nil when it is offline.
+// Get returns the device's session, or nil when it has none.
 func (h *Hub) Get(deviceID int64) *Session {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.sessions[deviceID]
 }
 
-// Kick disconnects a device, for example when it is revoked.
-func (h *Hub) Kick(deviceID int64) {
+// Snapshot is the diagnostic view of a device, online or not.
+func (h *Hub) Snapshot(deviceID int64, now time.Time) Snapshot {
 	if s := h.Get(deviceID); s != nil {
-		s.kick()
+		return s.Snapshot(now)
 	}
+	return Offline()
 }
 
-// Close disconnects every device.
-func (h *Hub) Close() {
+// Drop forgets a device, for example when it is revoked.
+func (h *Hub) Drop(deviceID int64) {
 	h.mu.Lock()
-	all := make([]*Session, 0, len(h.sessions))
-	for _, s := range h.sessions {
-		all = append(all, s)
+	defer h.mu.Unlock()
+	delete(h.sessions, deviceID)
+	delete(h.touched, deviceID)
+}
+
+// ShouldTouch reports, at most once a minute per device, that its "last seen" should be saved.
+// A device syncs every second; writing to the database that often would wear a phone's storage for nothing.
+func (h *Hub) ShouldTouch(deviceID int64, now time.Time) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if t, ok := h.touched[deviceID]; ok && now.Sub(t) < time.Minute {
+		return false
 	}
-	h.mu.Unlock()
-	for _, s := range all {
-		s.kick()
-	}
+	h.touched[deviceID] = now
+	return true
 }

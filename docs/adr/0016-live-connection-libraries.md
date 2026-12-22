@@ -1,9 +1,9 @@
 # 16. Libraries for the live connection
 
-Date: 2026-12-22 · Status: Accepted
+Date: 2026-12-22 · Status: Superseded by [0017](0017-http-sync-and-sse.md)
 
 ## Context
-The agent keeps an outbound WebSocket to the server ([0003](0003-agent-pushes-outbound.md)). Neither Rust's nor
+The agent keeps an outbound WebSocket to the server ([0003](0003-device-agent-pushes.md)). Neither Rust's nor
 Go's standard library has WebSocket, and Rust's has no HTTP client, TLS or JSON.
 
 ## Decision

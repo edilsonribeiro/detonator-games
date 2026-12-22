@@ -1,30 +1,26 @@
 package httpapi
 
 import (
-	"context"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
-	"time"
-
-	"github.com/coder/websocket"
 
 	"github.com/edilsonribeiro/detonator-games/server/internal/auth"
-	"github.com/edilsonribeiro/detonator-games/server/internal/games"
 	"github.com/edilsonribeiro/detonator-games/server/internal/live"
 	"github.com/edilsonribeiro/detonator-games/server/internal/store"
 )
 
-const (
-	pingEvery   = 30 * time.Second
-	pingTimeout = 10 * time.Second
-	sendTimeout = 10 * time.Second
-)
-
-// agent is the live connection of a handheld (docs/protocol.md). The agent only sends memory;
-// the only thing the server ever tells it is which regions to read.
-func (s *Server) agent(w http.ResponseWriter, r *http.Request) {
-	d, err := s.deviceFromRequest(r)
+// sync is what a handheld calls about once a second (docs/protocol.md): it brings the memory that changed
+// and takes back the list of what to read. The agent only sends; this list is all it is ever told.
+func (s *Server) sync(w http.ResponseWriter, r *http.Request) {
+	token, ok := bearer(r)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "invalid_device_token")
+		return
+	}
+	now := s.opt.Now()
+	d, err := s.store.DeviceByToken(r.Context(), auth.HashToken(token))
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusUnauthorized, "invalid_device_token")
 		return
@@ -33,79 +29,27 @@ func (s *Server) agent(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, err)
 		return
 	}
-	// The connection outlives the server's request timeouts.
-	rc := http.NewResponseController(w)
-	rc.SetReadDeadline(time.Time{})
-	rc.SetWriteDeadline(time.Time{})
-	c, err := websocket.Accept(w, r, nil)
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, live.MaxSync))
 	if err != nil {
-		return // Accept already answered
+		writeError(w, http.StatusRequestEntityTooLarge, "too_large")
+		return
 	}
-	defer c.CloseNow()
-	c.SetReadLimit(live.MaxFrame)
-
-	ctx, cancel := context.WithCancel(r.Context())
-	defer cancel()
-	sess := s.hub.Attach(d.ID, cancel, s.opt.Now())
-	defer func() {
-		s.hub.Detach(d.ID, sess)
-		// last_seen becomes the moment the handheld went away; a revoked device is simply not found
-		token, _ := bearer(r)
-		s.store.TouchDevice(context.WithoutCancel(ctx), auth.HashToken(token), s.opt.Now())
-	}()
-
-	go func() { // detect a handheld that vanished without closing
-		t := time.NewTicker(pingEvery)
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-				pctx, done := context.WithTimeout(ctx, pingTimeout)
-				err := c.Ping(pctx)
-				done()
-				if err != nil {
-					cancel()
-					return
-				}
-			}
-		}
-	}()
-
-	send := func(regions []games.Region) error {
-		wctx, done := context.WithTimeout(ctx, sendTimeout)
-		defer done()
-		return c.Write(wctx, websocket.MessageText, live.WatchMessage(regions))
+	head, frames, err := live.ParseSync(body)
+	switch {
+	case errors.Is(err, live.ErrProtocol):
+		writeError(w, http.StatusBadRequest, "unsupported_protocol")
+		return
+	case err != nil:
+		writeError(w, http.StatusBadRequest, "bad_request")
+		return
 	}
-	greeted := false
-	for {
-		kind, frame, err := c.Read(ctx)
-		if err != nil {
-			return
-		}
-		var watch []games.Region
-		switch {
-		case kind == websocket.MessageText:
-			if watch, err = sess.Hello(frame); err == nil {
-				greeted = true
-				err = send(watch) // always answered, even with an empty list
-			}
-		case !greeted:
-			err = live.ErrProtocol
-		default:
-			if watch, err = sess.Data(frame, s.opt.Now()); err == nil && watch != nil {
-				err = send(watch)
-			}
-		}
-		if errors.Is(err, live.ErrProtocol) {
-			c.Close(websocket.StatusPolicyViolation, "protocol error")
-			return
-		}
-		if err != nil {
+	if s.hub.ShouldTouch(d.ID, now) {
+		if _, err := s.store.TouchDevice(r.Context(), auth.HashToken(token), now); err != nil && !errors.Is(err, store.ErrNotFound) {
+			s.internal(w, err)
 			return
 		}
 	}
+	writeJSON(w, http.StatusOK, s.hub.Sync(d.ID, head, frames, now))
 }
 
 // liveStatus tells the owner what their handheld is sending. It never returns game memory.
@@ -122,11 +66,7 @@ func (s *Server) liveStatus(w http.ResponseWriter, r *http.Request, u store.User
 	}
 	for _, d := range list {
 		if d.ID == id {
-			if sess := s.hub.Get(id); sess != nil {
-				writeJSON(w, http.StatusOK, sess.Snapshot())
-			} else {
-				writeJSON(w, http.StatusOK, live.Snapshot{Regions: []live.RegionStatus{}})
-			}
+			writeJSON(w, http.StatusOK, s.hub.Snapshot(id, s.opt.Now()))
 			return
 		}
 	}

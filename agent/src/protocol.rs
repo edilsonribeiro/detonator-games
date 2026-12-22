@@ -20,24 +20,37 @@ pub struct Game {
 }
 
 #[derive(Serialize)]
-struct Hello<'a> {
-    r#type: &'static str,
+struct Head<'a> {
     protocol: u32,
     agent: &'static str,
     source: &'a str,
+    session: &'a str,
     game: Option<&'a Game>,
 }
 
-/// The text frame that opens a connection and announces every game change.
-pub fn hello(source: &str, game: Option<&Game>) -> String {
-    let hello = Hello {
-        r#type: "hello",
+/// One reading to send: where it was read and what was there.
+pub type Reading = (u32, Vec<u8>);
+
+/// The body of a sync request:
+/// header length (u32 LE) · header JSON · then, per reading: address (u32 LE) · length (u32 LE) · bytes.
+pub fn sync_body(source: &str, session: &str, game: Option<&Game>, readings: &[Reading]) -> Vec<u8> {
+    let head = Head {
         protocol: PROTOCOL,
         agent: env!("CARGO_PKG_VERSION"),
         source,
+        session,
         game,
     };
-    serde_json::to_string(&hello).expect("hello is always serializable")
+    let head = serde_json::to_vec(&head).expect("the header is always serializable");
+    let mut body = Vec::with_capacity(4 + head.len() + readings.iter().map(|(_, b)| 8 + b.len()).sum::<usize>());
+    body.extend_from_slice(&(head.len() as u32).to_le_bytes());
+    body.extend_from_slice(&head);
+    for (address, bytes) in readings {
+        body.extend_from_slice(&address.to_le_bytes());
+        body.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+        body.extend_from_slice(bytes);
+    }
+    body
 }
 
 /// A piece of game memory the server asks for.
@@ -48,15 +61,13 @@ pub struct Region {
     pub every_ms: u64,
 }
 
-/// Everything the server can say. Reading a list of regions is the only thing it can ask for.
+/// The server's answer to a sync. A list of regions to read is the only thing it can ask for;
+/// anything else it sends is ignored.
 #[derive(Deserialize, Debug)]
-#[serde(tag = "type", rename_all = "lowercase")]
-pub enum ServerMessage {
-    Watch {
-        regions: Vec<Region>,
-    },
-    #[serde(other)]
-    Unknown,
+pub struct Reply {
+    pub session: String,
+    pub interval_ms: u64,
+    pub regions: Vec<Region>,
 }
 
 /// Refuses a watch that asks for too much.
@@ -83,19 +94,6 @@ pub fn check_watch(regions: &[Region]) -> Result<(), &'static str> {
     Ok(())
 }
 
-const FRAME_DATA: u8 = 1;
-const ENCODING_RAW: u8 = 0;
-
-/// Binary frame with one reading: kind · address (u32 LE) · encoding · bytes.
-pub fn data_frame(address: u32, bytes: &[u8]) -> Vec<u8> {
-    let mut frame = Vec::with_capacity(6 + bytes.len());
-    frame.push(FRAME_DATA);
-    frame.extend_from_slice(&address.to_le_bytes());
-    frame.push(ENCODING_RAW);
-    frame.extend_from_slice(bytes);
-    frame
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -109,41 +107,53 @@ mod tests {
     }
 
     #[test]
-    fn hello_matches_the_protocol() {
+    fn sync_body_layout() {
         let game = Game {
             system: "gba".into(),
             name: "Game (USA, Europe)".into(),
             crc32: "84ee4776".into(),
         };
-        let v: serde_json::Value = serde_json::from_str(&hello("retroarch", Some(&game))).unwrap();
-        assert_eq!(v["type"], "hello");
-        assert_eq!(v["protocol"], 0);
-        assert_eq!(v["source"], "retroarch");
-        assert_eq!(v["game"]["name"], "Game (USA, Europe)");
-        let v: serde_json::Value = serde_json::from_str(&hello("retroarch", None)).unwrap();
-        assert!(v["game"].is_null());
+        let body = sync_body(
+            "retroarch",
+            "abc",
+            Some(&game),
+            &[(0x0202_4284, vec![0xAA, 0xBB]), (0x0300_5008, vec![1])],
+        );
+        let n = u32::from_le_bytes(body[..4].try_into().unwrap()) as usize;
+        let head: serde_json::Value = serde_json::from_slice(&body[4..4 + n]).unwrap();
+        assert_eq!(head["protocol"], 0);
+        assert_eq!(head["source"], "retroarch");
+        assert_eq!(head["session"], "abc");
+        assert_eq!(head["game"]["name"], "Game (USA, Europe)");
+        assert_eq!(
+            body[4 + n..],
+            [
+                0x84, 0x42, 0x02, 0x02, 2, 0, 0, 0, 0xAA, 0xBB, 0x08, 0x50, 0x00, 0x03, 1, 0, 0, 0, 1
+            ]
+        );
+
+        let body = sync_body("retroarch", "", None, &[]);
+        let n = u32::from_le_bytes(body[..4].try_into().unwrap()) as usize;
+        let head: serde_json::Value = serde_json::from_slice(&body[4..]).unwrap();
+        assert!(head["game"].is_null());
+        assert_eq!(body.len(), 4 + n);
     }
 
     #[test]
-    fn parses_watch_and_ignores_what_it_does_not_know() {
-        let m: ServerMessage =
-            serde_json::from_str(r#"{"type":"watch","regions":[{"address":33702532,"length":600,"every_ms":1000}]}"#)
-                .unwrap();
-        match m {
-            ServerMessage::Watch { regions } => {
-                assert_eq!(
-                    regions,
-                    vec![Region {
-                        address: 0x0202_4284,
-                        length: 600,
-                        every_ms: 1000
-                    }]
-                )
-            }
-            other => panic!("{other:?}"),
-        }
-        let m: ServerMessage = serde_json::from_str(r#"{"type":"run","command":"rm -rf /"}"#).unwrap();
-        assert!(matches!(m, ServerMessage::Unknown));
+    fn a_reply_can_only_ask_for_regions() {
+        let reply: Reply = serde_json::from_str(
+            r#"{"session":"s1","interval_ms":1000,"regions":[{"address":33702532,"length":600,"every_ms":1000}],"run":"rm -rf /"}"#,
+        )
+        .unwrap();
+        assert_eq!(reply.session, "s1");
+        assert_eq!(
+            reply.regions,
+            vec![Region {
+                address: 0x0202_4284,
+                length: 600,
+                every_ms: 1000
+            }]
+        );
     }
 
     #[test]
@@ -162,14 +172,6 @@ mod tests {
                 every_ms: 1000
             }])
             .is_err()
-        );
-    }
-
-    #[test]
-    fn data_frame_layout() {
-        assert_eq!(
-            data_frame(0x0202_4284, &[0xAA, 0xBB]),
-            vec![1, 0x84, 0x42, 0x02, 0x02, 0, 0xAA, 0xBB]
         );
     }
 }

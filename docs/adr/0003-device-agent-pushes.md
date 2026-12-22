@@ -9,7 +9,7 @@ rich presence) updates every two minutes and was rejected.
 
 ## Decision
 A small agent runs on the handheld (Knulli, Batocera). It reads RetroArch locally (`READ_CORE_MEMORY` on localhost)
-and pushes to the server over an outbound, encrypted connection (WebSocket over TLS).
+and pushes to the server over an outbound, encrypted connection (HTTPS requests, see [0017](0017-http-sync-and-sse.md); at first a WebSocket over TLS).
 
 ## Consequences
 - No port forwarding, VPN or Tailscale on the device.

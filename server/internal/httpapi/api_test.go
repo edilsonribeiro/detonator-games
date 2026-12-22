@@ -49,7 +49,7 @@ func newEnv(t *testing.T) *env {
 		return e.now
 	}})
 	srv := httptest.NewServer(e.api.Handler())
-	t.Cleanup(func() { e.api.Close(); srv.Close(); st.Close() })
+	t.Cleanup(func() { srv.Close(); st.Close() })
 	e.url = srv.URL
 	return e
 }

@@ -27,8 +27,8 @@ The handheld shows a code and the person types it on the site.
 | `POST /v0/devices/pairings/poll` | agent | `poll_token` | `202` pending · `201` `device_id`, `name`, `token` (once) · `404` expired or finished |
 | `GET /v0/device` | agent, `Authorization: Bearer <token>` | | `200` `device_id`, `name` |
 | `GET /v0/devices` | signed in | | `200` `devices`: `id`, `name`, `created_at`, `last_seen`, `online`, `game` |
-| `GET /v0/devices/{id}/live` | signed in | | `200` `online`, `since`, `agent`, `source`, `game`, `profile`, `regions` (name, address, length, `received_at`); `404` if it is not yours |
-| `GET /v0/agent` | agent, `Authorization: Bearer <token>` | | WebSocket: the live connection, see [protocol.md](protocol.md) |
+| `GET /v0/devices/{id}/live` | signed in | | `200` `online`, `since`, `last_sync`, `agent`, `source`, `game`, `profile`, `regions` (name, address, length, `received_at`); `404` if it is not yours |
+| `POST /v0/agent/sync` | agent, `Authorization: Bearer <token>` | binary, see [protocol.md](protocol.md) | `200` `session`, `interval_ms`, `regions` |
 | `DELETE /v0/devices/{id}` | signed in | | `204`; `404` if it is not yours |
 
 An account holds at most 10 devices.
@@ -56,4 +56,4 @@ Over the limit the answer is `429 too_many_attempts`. Limits live in memory and 
 
 `bad_request`, `json_required`, `invalid_username`, `invalid_password`, `username_taken`, `invalid_login`,
 `invalid_recovery`, `not_signed_in`, `too_many_attempts`, `invalid_code`, `invalid_pairing`, `invalid_name`, `too_many_devices`,
-`invalid_device_token`, `not_found`, `internal`.
+`invalid_device_token`, `unsupported_protocol`, `too_large`, `not_found`, `internal`.

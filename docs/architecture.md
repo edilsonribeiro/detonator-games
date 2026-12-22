@@ -17,13 +17,13 @@ flowchart LR
     ra[Emulator<br/>RetroArch first] <-- "memory source" --> agent[agent<br/>Rust]
   end
   subgraph Server["Server (Go, first on an Android phone)"]
-    api[device gateway<br/>WebSocket] --> dec[game decoders<br/>Pokémon gen 3 first]
+    api[device gateway<br/>HTTP sync] --> dec[game decoders<br/>Pokémon gen 3 first]
     dec --> state[(latest state<br/>per device)]
     web[web app + HTTP API] --> state
     auth[auth<br/>password, pairing] --> web
   end
-  agent -- "wss: raw memory regions" --> api
-  browser([Browser]) -- "https: page, live updates" --> web
+  agent -- "https: raw memory regions" --> api
+  browser([Browser]) -- "https: page, live updates (SSE)" --> web
 ```
 
 - The agent never accepts commands; the only thing it receives is the list of memory regions to read ([0003](adr/0003-device-agent-pushes.md)).

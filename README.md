@@ -40,7 +40,7 @@ detonator-agent pair --server https://your.server   # shows a code to type on th
 detonator-agent run                                 # sends the running game's memory
 ```
 
-So far: accounts, sign-in, device pairing ([`docs/api.md`](docs/api.md)) and the live connection that carries
+So far: accounts, sign-in, device pairing ([`docs/api.md`](docs/api.md)) and the sync that carries
 the game's memory from the handheld to the server ([`docs/protocol.md`](docs/protocol.md)). Decoding that memory
 into a team, a bag and a page comes next.
 

@@ -63,9 +63,6 @@ func New(st store.Store, opt Options) *Server {
 	}
 }
 
-// Close disconnects every handheld. Call it when the server shuts down.
-func (s *Server) Close() { s.hub.Close() }
-
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok\n")) })
@@ -82,7 +79,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v0/devices/pairings/poll", s.pollPairing)
 	mux.HandleFunc("GET /v0/device", s.device)
 	mux.HandleFunc("GET /v0/devices/{id}/live", s.withUser(s.liveStatus))
-	mux.HandleFunc("GET /v0/agent", s.agent)
+	mux.HandleFunc("POST /v0/agent/sync", s.sync)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
@@ -373,8 +370,7 @@ func (s *Server) devices(w http.ResponseWriter, r *http.Request, u store.User) {
 	out := make([]deviceJSON, 0, len(list))
 	for _, d := range list {
 		j := toJSON(d)
-		if sess := s.hub.Get(d.ID); sess != nil {
-			snap := sess.Snapshot()
+		if snap := s.hub.Snapshot(d.ID, s.opt.Now()); snap.Online {
 			j.Online = true
 			if snap.Game != nil {
 				j.Game = &snap.Game.Name
@@ -392,7 +388,7 @@ func (s *Server) revokeDevice(w http.ResponseWriter, r *http.Request, u store.Us
 	}
 	switch {
 	case err == nil:
-		s.hub.Kick(id) // a revoked handheld stops sending at once
+		s.hub.Drop(id) // what a revoked handheld sent is forgotten at once
 		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, store.ErrNotFound) || errors.Is(err, strconv.ErrSyntax) || errors.Is(err, strconv.ErrRange):
 		writeError(w, http.StatusNotFound, "not_found") // someone else's device looks the same as a missing one

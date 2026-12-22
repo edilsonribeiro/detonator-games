@@ -237,6 +237,23 @@ func (s *SQLite) RevokeDevice(ctx context.Context, userID, deviceID int64, now t
 	return nil
 }
 
+func (s *SQLite) DeviceByToken(ctx context.Context, tokenHash string) (Device, error) {
+	var d Device
+	var created int64
+	var seen sql.NullInt64
+	err := s.db.QueryRowContext(ctx, "SELECT id, user_id, name, created_at, last_seen FROM devices WHERE token_hash = ? AND revoked_at IS NULL", tokenHash).
+		Scan(&d.ID, &d.UserID, &d.Name, &created, &seen)
+	if err != nil {
+		return Device{}, notFound(err)
+	}
+	d.CreatedAt = time.Unix(created, 0)
+	if seen.Valid {
+		t := time.Unix(seen.Int64, 0)
+		d.LastSeen = &t
+	}
+	return d, nil
+}
+
 func (s *SQLite) TouchDevice(ctx context.Context, tokenHash string, now time.Time) (Device, error) {
 	var d Device
 	var created int64

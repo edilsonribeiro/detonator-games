@@ -5,7 +5,7 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use tungstenite::http::Uri;
+use ureq::http::Uri;
 
 #[derive(Serialize, Deserialize)]
 pub struct Config {
@@ -74,13 +74,9 @@ pub fn check_server(server: &str, allow_http: bool) -> Result<String, String> {
     }
 }
 
-/// `https://host` → `wss://host/v0/agent`.
-pub fn agent_url(server: &str) -> String {
-    let ws = match server.strip_prefix("https://") {
-        Some(rest) => format!("wss://{rest}"),
-        None => format!("ws://{}", server.trim_start_matches("http://")),
-    };
-    format!("{ws}/v0/agent")
+/// Where the agent sends the game's memory.
+pub fn sync_url(server: &str) -> String {
+    format!("{server}/v0/agent/sync")
 }
 
 #[cfg(test)]
@@ -107,11 +103,10 @@ mod tests {
     }
 
     #[test]
-    fn agent_urls() {
+    fn sync_urls() {
         assert_eq!(
-            agent_url("https://detonator.example"),
-            "wss://detonator.example/v0/agent"
+            sync_url("https://detonator.example"),
+            "https://detonator.example/v0/agent/sync"
         );
-        assert_eq!(agent_url("http://127.0.0.1:8080"), "ws://127.0.0.1:8080/v0/agent");
     }
 }

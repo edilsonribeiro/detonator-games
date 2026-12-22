@@ -29,6 +29,11 @@ impl Tracker {
         *self = Tracker::default();
     }
 
+    /// Forgets what was sent, keeping the watch: after a failed sync nothing can be assumed delivered.
+    pub fn forget_sent(&mut self) {
+        self.sent.clear();
+    }
+
     /// The regions whose time to be read has come.
     pub fn due(&self, now: Instant) -> Vec<Region> {
         let is_due = |r: &&Region| self.next.get(&(r.address, r.length)).is_none_or(|at| *at <= now);
@@ -108,6 +113,18 @@ mod tests {
         t.set_watch(vec![PARTY, BOXES]);
         assert_eq!(t.due(now), vec![BOXES], "a region that comes back is read at once");
         assert!(t.record(&BOXES, &[9; 4], now), "and sent again: the server forgot it");
+
+        t.forget_sent();
+        assert!(
+            t.record(&PARTY, &[7; 4], now),
+            "after a failed sync everything is sent again"
+        );
+        assert!(t.due(now).is_empty(), "but the pace is kept");
+        assert_eq!(
+            t.due(now + Duration::from_secs(10)),
+            vec![PARTY, BOXES],
+            "and so is the watch"
+        );
 
         t.clear();
         assert!(t.due(now).is_empty());

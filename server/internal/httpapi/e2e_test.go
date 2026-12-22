@@ -207,9 +207,27 @@ func TestEndToEndWithTheRealAgent(t *testing.T) {
 	ra.write(0x02024284, party)
 	eventually(t, "the new party", func() bool { return bytes.Equal(sess.Memory("party"), party) })
 
+	// the server forgets the handheld (as after a restart): the agent notices and sends everything again
+	e.api.hub.Drop(id)
+	eventually(t, "everything again after the server forgot", func() bool { return received() == 7 })
+	sess = e.api.hub.Get(id)
+	if got := sess.Memory("storage"); !bytes.Equal(got, ra.read(0x02029000, 33730)) {
+		t.Errorf("storage after the server forgot: %d bytes do not match the game", len(got))
+	}
+	if !bytes.Equal(sess.Memory("party"), party) {
+		t.Error("party after the server forgot does not match the game")
+	}
+
 	// a battle starts: more regions
 	ra.write(0x030030F0+0x439, []byte{2})
 	eventually(t, "the battle regions", func() bool { return received() == 11 })
+
+	// another ROM of the same game (same places in memory): what was sent for the first one does not count
+	ra.set("PLAYING gba,Pokemon - FireRed Version (USA),crc32=dd88761c")
+	eventually(t, "everything again for the other ROM", func() bool {
+		live := b.must(200, "GET", path+"/live", nil)
+		return live["game"] != nil && live["game"].(obj)["crc32"] == "dd88761c" && received() == 11
+	})
 
 	// the game is closed, then another one is opened
 	ra.set("CONTENTLESS")
