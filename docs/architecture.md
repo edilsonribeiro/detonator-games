@@ -14,7 +14,7 @@ flowchart LR
 ```mermaid
 flowchart LR
   subgraph Handheld
-    ra[RetroArch<br/>UDP 55355, localhost] <-- READ_CORE_MEMORY --> agent[agent<br/>Rust]
+    ra[Emulator<br/>RetroArch first] <-- "memory source" --> agent[agent<br/>Rust]
   end
   subgraph Server["Server (Go, first on an Android phone)"]
     api[device gateway<br/>WebSocket] --> dec[game decoders<br/>Pokémon gen 3 first]

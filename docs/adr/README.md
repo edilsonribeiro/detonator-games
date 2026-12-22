@@ -17,3 +17,4 @@ context, decision, consequences. A decision is never edited after it is accepted
 | [0010](0010-monorepo.md) | One repository for agent, server and web page | Accepted |
 | [0011](0011-email-resend.md) | Login e-mails through Resend | Superseded by 0012 |
 | [0012](0012-username-password-login.md) | Username and password login, no e-mail | Accepted |
+| [0013](0013-memory-sources.md) | Memory sources behind one interface; RetroArch first | Accepted |
