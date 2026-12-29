@@ -40,8 +40,8 @@ type Options struct {
 	ClientIPHeader string
 	// SourceURL is where this server's source code is published (AGPL section 13).
 	SourceURL string
-	// Data is the data pack with the games' own names, or nil (answers then carry ids only).
-	Data *games.Data
+	// Library is the data packs and guides, or nil (answers then carry ids only).
+	Library *games.Library
 	// PageInterval is how often an open page is refreshed over server-sent events. Zero: one second.
 	PageInterval time.Duration
 	Now          func() time.Time

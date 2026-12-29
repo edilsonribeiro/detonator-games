@@ -73,3 +73,22 @@ form.inline label { display: grid; gap: .25rem; }
 .stages { display: flex; gap: .25rem; flex-wrap: wrap; }
 details { border-bottom: 1px solid var(--line); padding: .4rem 0; }
 summary { cursor: pointer; }
+
+.advice { background: var(--panel); border: 1px solid var(--line); border-radius: .5rem; padding: .5rem .75rem; margin: .75rem 0; }
+.advice p { margin: .25rem 0; }
+.answers { margin: .35rem 0; padding-left: 1.1rem; font-size: .9rem; }
+
+/* The floor and, exactly over it, what moves. */
+.map { position: relative; margin: .75rem 0; }
+.map .over { position: absolute; inset: 0; }
+.map svg { display: block; width: 100%; height: auto; max-height: 28rem; }
+.floor { background: var(--panel); shape-rendering: crispEdges; }
+.floor .ground { fill: light-dark(#dcdcdc, #333); }
+.floor .water { fill: light-dark(#b8c4cc, #26323a); }
+.floor .ledge { fill: light-dark(#b5b5b5, #555); }
+.markers .route { fill: none; stroke: var(--ok); stroke-width: .3; stroke-linejoin: round; }
+.markers .exit { fill: none; stroke: var(--fg); stroke-width: .15; }
+.markers .obstacle { fill: var(--muted); }
+.markers .item { fill: var(--ok); }
+.markers .item.hidden { fill: none; stroke: var(--ok); stroke-width: .2; }
+.markers .player { fill: var(--bad); }
