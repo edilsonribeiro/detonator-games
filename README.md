@@ -41,6 +41,9 @@ detonator-agent pair --server https://your.server   # shows a code to type on th
 detonator-agent run                                 # sends the running game's memory
 ```
 
+Or, from your computer, let [`dev/handheld-install/install.sh`](dev/handheld-install/install.sh) copy the ARM64 agent to a
+Knulli or Batocera handheld, pair it and start it with the system.
+
 So far: accounts, sign-in, device pairing ([`docs/api.md`](docs/api.md)) and the sync that carries
 the game's memory from the handheld to the server ([`docs/protocol.md`](docs/protocol.md)). The server decodes Pokémon FireRed and Emerald
 into a team, a bag, badges, PC boxes and battles (`GET /v0/devices/{id}/state`); names, maps
