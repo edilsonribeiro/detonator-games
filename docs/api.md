@@ -38,7 +38,10 @@ An account holds at most 10 devices.
 game is not supported, or too little memory has arrived. For a generation 3 Pokémon game it has `player` (name,
 gender, play time, money, coins), `badges` (8 booleans), `pokedex`, `location`, `party`, `bag` (pockets), `pc`
 (boxes and stored items; `null` until the boxes arrive) and `battle` (`null` outside battles). Everything carries
-ids; names are filled in when the server has a [data pack](data-pack.md).
+ids; names are filled in when the server has a [data pack](data-pack.md). With a pack that has them, `place` is the
+current map (name, what is left to pick up, exits, steps to each) and `battle.advice` is who to use, what each move
+takes off and the chance of a catch. With a [guide](guides.md), `story` is what to do next and `team` is the suggested
+team. Each is `null` otherwise.
 
 `/live` is a diagnostic view: it tells which regions of memory arrived and when, never their bytes.
 `profile` is the supported game the server recognized, or `null`.

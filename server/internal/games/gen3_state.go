@@ -119,6 +119,7 @@ type Battle struct {
 	Double        bool      `json:"double"`
 	Field         []Battler `json:"field"`
 	OpponentParty []Pokemon `json:"opponent_party"`
+	Advice        *Advice   `json:"advice"` // null without a data pack that has the moves
 }
 
 // Gen3State is the decoded state of a generation 3 game.
@@ -131,6 +132,10 @@ type Gen3State struct {
 	Bag      []Pocket  `json:"bag"`
 	PC       *PC       `json:"pc"`     // null until the boxes arrive
 	Battle   *Battle   `json:"battle"` // null outside battles
+
+	Place *Place      `json:"place"` // null without a data pack that has this game's maps
+	Story *Story      `json:"story"` // null without a guide
+	Team  []TeamGuide `json:"team"`  // the guide's team
 }
 
 var gen3Natures = [25]string{"Hardy", "Lonely", "Brave", "Adamant", "Naughty", "Bold", "Docile", "Relaxed",
@@ -439,7 +444,9 @@ type gen3Layout struct {
 	money, coins, flags, firstBadgeFlag int // SaveBlock1 (the badge flag is a flag number)
 	pcItems                             gen3Pocket
 	pockets                             []gen3Pocket
-	key, caught, seen, playTime         int // SaveBlock2
+	key, caught, seen, playTime         int         // SaveBlock2
+	vars                                int         // SaveBlock1: 256 script variables of 2 bytes
+	fieldBadges                         map[int]int // move id → badge, from 0
 }
 
 var (
@@ -447,13 +454,15 @@ var (
 		money: 0x290, coins: 0x294, flags: 0xEE0, firstBadgeFlag: 0x820,
 		pcItems: gen3Pocket{"pc", 0x298, 30},
 		pockets: []gen3Pocket{{"items", 0x310, 42}, {"key_items", 0x3B8, 30}, {"balls", 0x430, 13}, {"tms_hms", 0x464, 58}, {"berries", 0x54C, 43}},
-		key:     0xF20, caught: 0x28, seen: 0x5C, playTime: 0x0E,
+		key:     0xF20, caught: 0x28, seen: 0x5C, playTime: 0x0E, vars: 0x1000,
+		fieldBadges: map[int]int{moveCut: 1, moveStrength: 3, moveSurf: 4, moveRockSmash: 5, moveWaterfall: 6},
 	}
 	emeraldLayout = &gen3Layout{
 		money: 0x490, coins: 0x494, flags: 0x1270, firstBadgeFlag: 0x867,
 		pcItems: gen3Pocket{"pc", 0x498, 50},
 		pockets: []gen3Pocket{{"items", 0x560, 30}, {"key_items", 0x5D8, 30}, {"balls", 0x650, 16}, {"tms_hms", 0x690, 64}, {"berries", 0x790, 46}},
-		key:     0xAC, caught: 0x28, seen: 0x5C, playTime: 0x0E,
+		key:     0xAC, caught: 0x28, seen: 0x5C, playTime: 0x0E, vars: 0x139C,
+		fieldBadges: map[int]int{moveCut: 0, moveRockSmash: 2, moveStrength: 3, moveSurf: 4, moveWaterfall: 7},
 	}
 )
 
@@ -538,5 +547,24 @@ func (g *gen3) State(mem Memory, data *Data) any {
 			st.Battle = battle
 		}
 	}
+
+	s := save{flags: sb1[l.flags:l.vars], vars: sb1[l.vars : l.vars+512], badges: st.Badges, items: map[int]bool{}}
+	for _, p := range st.Bag {
+		for _, i := range p.Items {
+			s.items[i.ID] = true
+		}
+	}
+	st.Place = l.place(st.Location, data, s, st.Party)
+	if data != nil {
+		st.Story, st.Team = data.Guide.story(s), data.Guide.team(st.Party, data)
+	}
+	if st.Battle != nil {
+		st.Battle.Advice = data.advise(st)
+	}
 	return st
 }
+
+// Gen3Text and Gen3TypeName are the parts of the decoder the pack generator needs too.
+func Gen3Text(b []byte) string { return gen3Text(b) }
+
+func Gen3TypeName(id byte) string { return gen3Type(id) }

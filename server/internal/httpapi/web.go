@@ -37,7 +37,7 @@ const (
 )
 
 // fragments are the live parts of the device page, in page order.
-var fragments = []string{"summary", "battle", "party", "bag", "pc"}
+var fragments = []string{"summary", "story", "battle", "place", "floor", "markers", "party", "team", "bag", "pc"}
 
 type site struct {
 	pages   map[string]*template.Template
@@ -69,10 +69,13 @@ func newSite() *site {
 		}
 	}
 	funcs := template.FuncMap{
-		"join":   strings.Join,
-		"half":   func(n int) int { return n / 2 },
-		"fifth":  func(n int) int { return n / 5 },
-		"signed": func(n int) string { return fmt.Sprintf("%+d", n) },
+		"join":       strings.Join,
+		"half":       func(n int) int { return n / 2 },
+		"num":        func(n *int) int { return *n },
+		"floorSVG":   floorSVG,
+		"markersSVG": markersSVG,
+		"fifth":      func(n int) int { return n / 5 },
+		"signed":     func(n int) string { return fmt.Sprintf("%+d", n) },
 		"count": func(list []bool) (n int) {
 			for _, v := range list {
 				if v {
@@ -140,6 +143,9 @@ func (v view) T(key string, args ...any) string {
 	}
 	return text
 }
+
+// Pick is a guide's text in the page's language.
+func (v view) Pick(t games.Text) string { return t.In(v.Lang) }
 
 func (v view) When(at *string) string {
 	if at == nil {
@@ -421,7 +427,7 @@ func (s *Server) liveFragments(v view, deviceID int64) (map[string]template.HTML
 	now := s.opt.Now()
 	v.Snap = s.hub.Snapshot(deviceID, now)
 	if sess := s.hub.Get(deviceID); sess != nil {
-		v.State = sess.State(s.opt.Data, now)
+		v.State = sess.State(s.opt.Library, now)
 	}
 	out := make(map[string]template.HTML, len(fragments))
 	for _, name := range fragments {

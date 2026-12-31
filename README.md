@@ -24,7 +24,8 @@ First release: the generation 3 Pokémon games (FireRed, LeafGreen, Ruby, Sapphi
 ```sh
 cd agent && cargo test && cargo build --release            # device agent
 cd server && go test ./... && go build -o bin/ ./cmd/...   # server
-./bin/detonator-server -insecure-cookies                   # the site at http://localhost:8080, local development
+./bin/detonator-pack -o firered.json /path/to/game.gba     # names and maps, from your own copy (optional)
+./bin/detonator-server -insecure-cookies -data firered.json # the site at http://localhost:8080, local development
 
 # the real agent against the server and a pretend RetroArch
 cd server && DETONATOR_AGENT_BIN=$PWD/../agent/target/release/detonator-agent go test ./... -run EndToEnd
@@ -40,13 +41,17 @@ detonator-agent pair --server https://your.server   # shows a code to type on th
 detonator-agent run                                 # sends the running game's memory
 ```
 
+Or, from your computer, let [`dev/handheld-install/install.sh`](dev/handheld-install/install.sh) copy the ARM64 agent to a
+Knulli or Batocera handheld, pair it and start it with the system.
+
 So far: accounts, sign-in, device pairing ([`docs/api.md`](docs/api.md)) and the sync that carries
 the game's memory from the handheld to the server ([`docs/protocol.md`](docs/protocol.md)). The server decodes Pokémon FireRed and Emerald
-into a team, a bag, badges, PC boxes and battles (`GET /v0/devices/{id}/state`); names come from an optional
-[data pack](docs/data-pack.md). The site shows it live, in English and Portuguese: sign up, type the code your
+into a team, a bag, badges, PC boxes and battles (`GET /v0/devices/{id}/state`); names, maps
+and battle advice come from an optional [data pack](docs/data-pack.md) that `detonator-pack` builds from your own copy
+of the game, and the story and a suggested team from an optional [guide](docs/guides.md). The site shows it live, in English and Portuguese: sign up, type the code your
 handheld shows, open the handheld's page.
 
-Not there yet: the name of the place you are in, tips and builds, and running on a real handheld outside development.
+Not there yet: running on a real handheld outside development.
 
 ## License
 

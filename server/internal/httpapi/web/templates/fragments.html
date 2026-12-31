@@ -46,6 +46,28 @@
 {{define "battle"}}{{if .State}}{{with .State.Battle}}
 <h2>{{if eq .Kind "trainer"}}{{$.T "device.battle_trainer"}}{{else}}{{$.T "device.battle_wild"}}{{end}}{{if .Double}} <span class="muted">· {{$.T "device.battle_double"}}</span>{{end}}</h2>
 <div class="grid">{{range .Field}}{{template "battler" ($.Bat .)}}{{end}}</div>
+{{with .Advice}}
+{{range .Turns}}
+<div class="advice">
+  <p><strong>{{.Mine}} → {{.Theirs}}</strong>{{if eq .Do "use"}}: {{$.T "advice.use" .Move.Name}}, {{$.T (print "advice.why." .Why)}}{{else if eq .Do "switch"}}: {{$.T "advice.switch" .Switch}}, {{$.T (print "advice.why." .Why)}}{{end}}</p>
+  {{if .Hits}}<ul class="moves">{{range .Hits}}<li>{{.Move.Name}} <span class="muted">{{.Min}}–{{.Max}}%{{if .KO}} · {{$.T (print "advice.ko." .KO)}}{{end}}</span></li>{{end}}</ul>{{end}}
+  {{if .Taken}}<p class="muted">{{$.T "advice.taken"}}</p>
+  <ul class="moves">{{range .Taken}}<li>{{.Move.Name}} <span class="muted">{{.Min}}–{{.Max}}%{{if .KO}} · {{$.T (print "advice.ko." .KO)}}{{end}}</span></li>{{end}}</ul>{{end}}
+</div>
+{{end}}
+<h3>{{$.T "advice.who"}}</h3>
+{{range .Matchups}}{{if not .Fainted}}
+<details{{if .OnField}} open{{end}}><summary>{{orid .Species.Name .Species.ID}} <span class="lv">{{$.T "device.level"}} {{.Level}}</span></summary>
+  {{if .Party}}<ul class="answers">{{range .Party}}<li><strong>{{if .Nickname}}{{.Nickname}}{{else}}{{orid .Species.Name .Species.ID}}{{end}}</strong>{{if .Wins}} <span class="tag">{{$.T "advice.wins"}}</span>{{end}} <span class="muted">{{if .Move}}{{$.T "advice.hits" .Move.Name .Hits}}{{else}}{{$.T "advice.no_damage"}}{{end}} · {{$.T "advice.loses" .Loss}}</span></li>{{end}}</ul>{{end}}
+  {{if .PC}}<p class="muted">{{$.T "advice.in_pc"}}</p>
+  <ul class="answers">{{range .PC}}<li>{{orid .Species.Name .Species.ID}}{{if .Wins}} <span class="tag">{{$.T "advice.wins"}}</span>{{end}} <span class="muted">{{if .Move}}{{$.T "advice.hits" .Move.Name .Hits}}{{else}}{{$.T "advice.no_damage"}}{{end}}</span></li>{{end}}</ul>{{end}}
+</details>
+{{end}}{{end}}
+{{range .Catches}}
+<h3>{{$.T "advice.catch" (orid .Species.Name .Species.ID)}}{{if .Caught}} <span class="muted">· {{$.T "advice.caught"}}</span>{{end}}</h3>
+{{if .Balls}}<ul class="answers">{{range .Balls}}<li>{{orid .Ball.Name .Ball.ID}} <span class="muted">× {{.Quantity}}</span> <strong>{{.Now}}%</strong> <span class="muted">{{$.T "advice.asleep" .Asleep .Weak}}</span></li>{{end}}</ul>{{else}}<p class="muted">{{$.T "advice.no_balls"}}</p>{{end}}
+{{end}}
+{{end}}
 {{if .OpponentParty}}<h3>{{$.T "device.opponent_party"}}</h3>
 <div class="grid">{{range .OpponentParty}}{{template "pokemon" ($.Mon .)}}{{end}}</div>{{end}}
 {{end}}{{end}}{{end}}
@@ -74,6 +96,37 @@
 {{if .Items}}
 <details><summary>{{$.T "device.pc_items"}} <span class="muted">({{len .Items}})</span></summary>
   <ul class="items">{{range .Items}}<li>{{orid .Name .ID}} <span class="muted">× {{.Quantity}}</span></li>{{end}}</ul>
+</details>
+{{end}}
+{{end}}{{end}}{{end}}
+
+{{define "story"}}{{if .State}}{{with .State.Story}}
+<h2>{{$.T "story.title"}}</h2>
+<p>{{$.Pick .Now}}</p>
+{{if .Next}}<p class="muted">{{$.T "story.next"}}: {{$.Pick .Next}}</p>{{end}}
+{{end}}{{end}}{{end}}
+
+{{define "place"}}{{if .State}}{{with .State.Place}}
+<h2>{{if .Name}}{{.Name}}{{else}}{{$.T "place.unnamed"}}{{end}}{{if .Indoor}} <span class="muted">· {{$.T "place.indoor"}}</span>{{end}}</h2>
+{{if .Items}}<h3>{{$.T "place.items"}}</h3>
+<ul class="items">{{range .Items}}<li>{{orid .Item.Name .Item.ID}}{{if .Hidden}} <span class="tag">{{$.T "place.hidden"}}</span>{{end}} <span class="muted">{{if .Steps}}{{$.T "place.steps" (num .Steps)}}{{else}}{{$.T "place.no_way"}}{{end}}</span></li>{{end}}</ul>{{end}}
+{{if .Exits}}<h3>{{$.T "place.exits"}}</h3>
+<ul class="items">{{range .Exits}}<li>{{if .Name}}{{.Name}}{{else}}{{$.T "place.unnamed"}}{{end}}{{if .Indoor}} <span class="muted">({{$.T "place.indoor"}})</span>{{end}} <span class="muted">{{if .Steps}}{{$.T "place.steps" (num .Steps)}}{{else}}{{$.T "place.no_way"}}{{end}}</span></li>{{end}}</ul>{{end}}
+{{end}}{{end}}{{end}}
+
+{{define "floor"}}{{if .State}}{{floorSVG .State.Place}}{{end}}{{end}}
+
+{{define "markers"}}{{if .State}}{{markersSVG .State.Place .State.Location}}{{end}}{{end}}
+
+{{define "team"}}{{if .State}}{{if .State.Team}}
+<h2>{{.T "guide.title"}}</h2>
+{{range .State.Team}}
+<details><summary>{{orid .Species.Name .Species.ID}}{{if .InParty}} <span class="tag">{{$.T "guide.in_party"}}</span>{{end}} <span class="muted">{{$.Pick .Role}}</span></summary>
+  {{if .Where}}<p>{{$.T "guide.where"}}: {{$.Pick .Where}}</p>{{end}}
+  {{if .Evolves}}<p>{{$.T "guide.evolves"}}: {{$.Pick .Evolves}}</p>{{end}}
+  {{if .Natures}}<p>{{$.T "guide.natures"}}: {{join .Natures ", "}}</p>{{end}}
+  <ul class="answers">{{range .Moves}}<li>{{orid .Name .ID}}{{if .Known}} <span class="tag">{{$.T "guide.known"}}</span>{{end}} <span class="muted">{{$.Pick .From}}</span></li>{{end}}</ul>
+  {{if .Tip}}<p class="muted">{{$.Pick .Tip}}</p>{{end}}
 </details>
 {{end}}
 {{end}}{{end}}{{end}}

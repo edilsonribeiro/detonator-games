@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -17,21 +18,26 @@ import (
 	"github.com/edilsonribeiro/detonator-games/server/internal/store"
 )
 
+// paths is a flag that may be given more than once.
+type paths []string
+
+func (p *paths) String() string     { return strings.Join(*p, ", ") }
+func (p *paths) Set(v string) error { *p = append(*p, v); return nil }
+
 func main() {
 	addr := flag.String("addr", ":8080", "listen address")
 	db := flag.String("db", "detonator.db", "SQLite database file")
 	insecure := flag.Bool("insecure-cookies", false, "allow session cookies over plain HTTP (local development only)")
 	ipHeader := flag.String("client-ip-header", "", "header set by a trusted reverse proxy with the client address, e.g. CF-Connecting-IP")
 	source := flag.String("source-url", "", "where this server's source code is published (AGPL)")
-	dataPath := flag.String("data", "", "data pack with the games' names (optional; see docs/data-pack.md)")
+	var packs, guides paths
+	flag.Var(&packs, "data", "data pack made by detonator-pack; repeat for more games (optional; see docs/data-pack.md)")
+	flag.Var(&guides, "guide", "guide for a game; repeat for more games (optional; see docs/guides.md)")
 	flag.Parse()
 
-	var data *games.Data
-	if *dataPath != "" {
-		var err error
-		if data, err = games.LoadData(*dataPath); err != nil {
-			log.Fatalf("data pack: %v", err)
-		}
+	library, err := games.LoadLibrary(packs, guides)
+	if err != nil {
+		log.Fatal(err)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -56,7 +62,7 @@ func main() {
 		}
 	}()
 
-	api := httpapi.New(st, httpapi.Options{InsecureCookies: *insecure, ClientIPHeader: *ipHeader, SourceURL: *source, Data: data})
+	api := httpapi.New(st, httpapi.Options{InsecureCookies: *insecure, ClientIPHeader: *ipHeader, SourceURL: *source, Library: library})
 	srv := &http.Server{Addr: *addr, Handler: api.Handler(), ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute}
 	go func() {

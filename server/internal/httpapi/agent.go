@@ -89,7 +89,7 @@ func (s *Server) gameState(w http.ResponseWriter, r *http.Request, u store.User)
 	snap := s.hub.Snapshot(id, now)
 	var state any
 	if sess := s.hub.Get(id); sess != nil {
-		state = sess.State(s.opt.Data, now)
+		state = sess.State(s.opt.Library, now)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"online": snap.Online, "game": snap.Game, "profile": snap.Profile, "state": state})
 }

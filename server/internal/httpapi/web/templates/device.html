@@ -4,8 +4,15 @@
 <p class="devname">{{.Device.Name}}</p>
 <div hx-ext="sse" sse-connect="/d/{{.Device.ID}}/events">
   <section sse-swap="summary">{{.Frag.summary}}</section>
+  <section sse-swap="story">{{.Frag.story}}</section>
   <section sse-swap="battle">{{.Frag.battle}}</section>
+  <section sse-swap="place">{{.Frag.place}}</section>
+  <div class="map">
+    <div sse-swap="floor">{{.Frag.floor}}</div>
+    <div class="over" sse-swap="markers">{{.Frag.markers}}</div>
+  </div>
   <section sse-swap="party">{{.Frag.party}}</section>
+  <section sse-swap="team">{{.Frag.team}}</section>
   <section sse-swap="bag">{{.Frag.bag}}</section>
   <section sse-swap="pc">{{.Frag.pc}}</section>
 </div>

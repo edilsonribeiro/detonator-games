@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/edilsonribeiro/detonator-games/server/internal/games"
 	"github.com/edilsonribeiro/detonator-games/server/internal/store"
 )
 
@@ -43,14 +44,16 @@ func jsonUnmarshal(t *testing.T, raw []byte, v any) {
 	}
 }
 
-func newEnv(t *testing.T) *env {
+func newEnv(t *testing.T) *env { return newEnvWith(t, nil) }
+
+func newEnvWith(t *testing.T, library *games.Library) *env {
 	t.Helper()
 	st, err := store.OpenSQLite(context.Background(), filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	e := &env{t: t, store: st, now: time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)}
-	e.api = New(st, Options{InsecureCookies: true, PageInterval: 20 * time.Millisecond, Now: func() time.Time {
+	e.api = New(st, Options{InsecureCookies: true, PageInterval: 20 * time.Millisecond, Library: library, Now: func() time.Time {
 		if e.clock != nil {
 			return e.clock()
 		}
